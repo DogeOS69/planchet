@@ -1,12 +1,13 @@
 #![cfg(all(feature = "local", feature = "psbt"))]
 use planchet_consensus::{
+    DecodeLimits, TxRef,
     script::p2pkh_script,
     sighash::{
         SighashError, SighashType, historical_one, legacy_sighash, legacy_sighash_for_signing,
     },
     transaction::{PaymentBudget, PaymentError, Prevout, Transaction, TxIn, TxOut},
 };
-use planchet_primitives::{Hash160, OutPoint, hash160};
+use planchet_primitives::{Hash160, OutPoint, Sighash, hash160};
 use planchet_psbt::{Error as PsbtError, PsbtLimits, PsbtV0};
 use planchet_signer::{DigestSigner, Error as SignerError, LocalSigner, SignRequest};
 
@@ -86,13 +87,53 @@ fn sign_all(psbt: &mut PsbtV0, prevouts: &[Prevout], budget: PaymentBudget, mode
 // whose signatures and actual-size payment budget pass final extraction.
 #[test]
 fn six_modes_finalize_and_extract_with_parent_and_trusted_compact_prevouts() {
-    for mode in [
-        SighashType::All,
-        SighashType::None,
-        SighashType::Single,
-        SighashType::AllAnyoneCanPay,
-        SighashType::NoneAnyoneCanPay,
-        SighashType::SingleAnyoneCanPay,
+    // Independent raw SHA256d digests, computed with Python hashlib/struct
+    // serialization of setup()'s public scalar-one fixture (see data/README.md).
+    // Each pair covers inputs 0 and 1, including SINGLE's blank output and
+    // ANYONECANPAY's original index. These are not owned-vs-borrowed oracles.
+    for (mode, expected) in [
+        (
+            SighashType::All,
+            [
+                "6e8de1a36c2be0910b13d840ad52e14a636d91c2317a6cc24b348b044199eac7",
+                "cf6c2381f7e9d3be114a1e82f64af1d4e4ef8f0d94a6c2bd459aab3b426ba52d",
+            ],
+        ),
+        (
+            SighashType::None,
+            [
+                "330570d89deaeea787c074e3102a426434a1184784be75927e9689e0febb1229",
+                "366aee8b75576a69ddf3c765d32f775be6ec6847db670d6e753e2d2dc081caf5",
+            ],
+        ),
+        (
+            SighashType::Single,
+            [
+                "d5845421cae2e2766505ed0a4864eeab4813eeab5d78cac1c321bd90fb70f705",
+                "267c2f0dfb3f88d5d6a7b8930325d3a16615453d5b8bc7bf1e2cdb5fb45d300d",
+            ],
+        ),
+        (
+            SighashType::AllAnyoneCanPay,
+            [
+                "466b8c4c6aa6c218e42625e77c700cd995419bb5e4be9d4309b39d42f25f762d",
+                "2fbdc2475b80330b80ef8af79610d889cfd0ed6df96c2abac326e8c088c012f8",
+            ],
+        ),
+        (
+            SighashType::NoneAnyoneCanPay,
+            [
+                "2de2f73a0f68585e0a372b60ba6039402728d401f016206c167038f1d1a3f81f",
+                "b8892b7be098d3318e7a70e25f77770df58746f592f4920362914385c168f730",
+            ],
+        ),
+        (
+            SighashType::SingleAnyoneCanPay,
+            [
+                "6d4dafae95bce44bb47e9d6e4f83bde3fd62f3bf8508227d0f7354cbd4b8601c",
+                "c9cb0c25c71f9c2e612588b2a37fa716de7967bfbd9c73bbb17f68c3759b422a",
+            ],
+        ),
     ] {
         let (mut psbt, prevouts, budget, _) = setup();
         psbt.insert_global(vec![0x50], vec![1, 2, 3]).unwrap();
@@ -126,6 +167,39 @@ fn six_modes_finalize_and_extract_with_parent_and_trusted_compact_prevouts() {
             signed.transaction().txid(),
             original.unsigned_transaction().txid()
         );
+        let unsigned_bytes = original.unsigned_transaction().encode();
+        let signed_bytes = signed.encode();
+        let unsigned_ref = TxRef::decode_exact(&unsigned_bytes, DecodeLimits::default()).unwrap();
+        let signed_ref = TxRef::decode_exact(&signed_bytes, DecodeLimits::default()).unwrap();
+        assert!(
+            signed_ref
+                .inputs()
+                .all(|input| !input.script_sig().is_empty())
+        );
+        let signed_txid = signed_ref.txid();
+        assert_eq!(signed_txid, signed.transaction().txid());
+        assert_ne!(signed_txid, unsigned_ref.txid());
+        for (index, expected) in expected.into_iter().enumerate() {
+            let expected: Vec<u8> = expected
+                .as_bytes()
+                .chunks_exact(2)
+                .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
+                .collect();
+            let expected = Sighash::from_wire_bytes(expected.try_into().unwrap());
+            let script = &prevouts[index].output.script_pubkey;
+            for tx in [original.unsigned_transaction(), signed.transaction()] {
+                assert_eq!(legacy_sighash(tx, index, script, mode.to_u32()), expected);
+                assert_eq!(
+                    legacy_sighash_for_signing(tx, index, script, mode),
+                    Ok(expected)
+                );
+            }
+            for tx in [unsigned_ref, signed_ref] {
+                assert_eq!(tx.signature_hash(index, script, mode), Ok(expected));
+            }
+        }
+        assert_eq!(signed_ref.txid(), signed_txid);
+        assert_eq!(signed_ref.bytes(), signed_bytes);
     }
 }
 

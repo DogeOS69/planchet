@@ -11,7 +11,7 @@ bindings even with `force-soft`; these are visible in Cargo's dependency graph.
 | Configuration | Available functionality |
 | --- | --- |
 | `default-features = false` | `no_std`, no allocator: CompactSize, borrowed transactions/headers/blocks, SHA256d IDs, checked whole-block Merkle roots, Script reading, inclusion/proof reading |
-| `alloc` (default) | Also expose `transaction` and `sighash` modules for owned transactions and offline signing |
+| `alloc` (default) | Also expose `transaction` and `sighash` modules and `TxRef::signature_hash` for offline signing |
 | `std` | Implies `alloc`, forwards primitives' `std` feature |
 | `pow-scrypt` | Optional native scrypt tools, implies `alloc`; does not validate AuxPoW mining commitments |
 | `keccak` | Forward primitives' portable `keccak256` API (Keccak-256, not SHA3-256) |
@@ -64,6 +64,20 @@ fn inspect(raw_block: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 - `bytes`, `version`, `version_bits`, `lock_time`, `input_count`, `output_count`,
   `inputs`, `outputs`, `is_coinbase`, and `txid` provide borrowed inspection.
   Transaction `version` is signed `i32`; `version_bits` retains its `u32` bits.
+- With `alloc`, `TxRef::signature_hash(input_index, script_code, SighashType)`
+  returns `Result<Sighash, SighashError>` for the six defined legacy modes.
+  Like Alloy 1.8.3's consensus `SignableTransaction::signature_hash`, this is a
+  signing digest API, adapted to Dogecoin's per-input scriptCode and SHA256d.
+  It encodes a signing preimage directly from the validated borrowed fields,
+  without converting to an owned transaction or cloning a transaction.
+  Original scriptSigs are ignored; `txid()` independently hashes the complete
+  original signed wire bytes. Missing input indices and SINGLE without the
+  corresponding output are errors. Supply scriptCode after the last executed
+  CODESEPARATOR and any required legacy FindAndDelete(signature); remaining
+  separator opcodes are removed while pushed bytes and malformed suffixes are
+  preserved. The owned `legacy_sighash_for_signing` shares the same encoder.
+  Historical `legacy_sighash` retains arbitrary `u32` modes and uint256::ONE
+  for missing inputs/SINGLE outputs. None of these APIs executes Script.
 - Input accessors: `bytes`, `previous_txid`, `vout`, `script_sig`,
   `script_sig_range`, `sequence`, `is_coinbase` (null outpoint). Output accessors:
   `bytes`, `value`, `value_wire_bytes`, `script_pubkey`, `script_pubkey_range`.

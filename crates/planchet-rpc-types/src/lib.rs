@@ -7,6 +7,10 @@ extern crate alloc;
 mod base_header;
 #[cfg(feature = "consensus")]
 pub use base_header::BaseHeaderConversionError;
+#[cfg(feature = "consensus")]
+mod output;
+#[cfg(feature = "consensus")]
+pub use output::TxOutConversionError;
 
 mod number;
 use alloc::{string::String, vec::Vec};

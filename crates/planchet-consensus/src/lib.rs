@@ -56,3 +56,5 @@ pub use inclusion::{
     VerifiedPartialMerkleTree, verify_inclusion,
 };
 pub use merkle::{MerkleError, merkle_root_checked};
+#[cfg(feature = "alloc")]
+pub use transaction::TxOut;

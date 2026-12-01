@@ -3,7 +3,9 @@
 Host/std transport seam for Rust 2024 / MSRV 1.91. Project release license
 is pending. Default features are empty. `http` enables pinned reqwest
 0.12.28 with `default-features = false` and no additional reqwest features.
-Tokio supplies asynchronous deadlines and concurrency permits. TLS is absent.
+Tokio supplies asynchronous deadlines and concurrency permits. The default
+dependency graph has no TLS backend. With `http`, the crate re-exports `reqwest`
+for its public builder and URL types.
 
 Implement `Transport::send(Request) -> TransportFuture<'_>` for application or
 mock transports. `Arc<dyn Transport>` works with `Client<T>`/`Provider<T>` via the
@@ -18,13 +20,53 @@ cannot contain a colon. Credentials, endpoint, and request/response bodies are
 omitted from Debug. reqwest errors, which can contain endpoint URLs, are reduced
 to redacted I/O/timeout categories. The library emits no logs.
 
-HTTP uses POST with JSON content type, HTTP/1 only, no redirects, no proxy
+The strict constructor uses POST with JSON content type, HTTP/1 only, no redirects, no proxy
 discovery, and an explicit never-retry policy. Compression and TLS features are
 not enabled. HTTPS is rejected before any request; it is never rewritten to HTTP.
 The scheme check remains in force even if a downstream workspace unifies extra
 reqwest features. See the upstream
 [ClientBuilder documentation](https://docs.rs/reqwest/0.12.28/reqwest/struct.ClientBuilder.html)
 for the reqwest redirect/retry controls this implementation configures explicitly.
+
+`HttpTransport::with_client_builder(builder, endpoint, auth, config)` accepts an
+application-configured `reqwest::ClientBuilder` and a `reqwest::Url`. It follows
+the custom-client seam in Alloy 1.8.3's
+[`Http::with_client`](https://docs.rs/alloy-transport-http/1.8.3/alloy_transport_http/struct.Http.html#method.with_client),
+using a builder to enforce policies before creating the final client. HTTP and
+HTTPS URLs with a host are accepted; full paths and queries are retained, URL
+userinfo follows reqwest's normal Basic auth behavior, and fragments are ignored
+by reqwest. Explicit `BasicAuth` removes both URL userinfo components before
+reqwest builds a request and sends a single Authorization header. Configured
+Basic auth follows reqwest behavior, including usernames containing a colon;
+the strict constructor retains its username validation.
+
+The application chooses trusted TLS settings and proxy policy. Enable the
+desired TLS backend/features through a compatible reqwest 0.12 dependency and
+configure trust roots, client identity or proxies on its builder. No TLS feature
+or dependency is enabled by planchet. HTTP version, TLS, proxies, default headers,
+DNS and other application builder settings are preserved. In particular, this
+route does not force HTTP/1 or disable proxies. The final builder always disables
+redirects and retries and sets `HttpConfig` connect/request timeouts, overriding
+the supplied values. Other stricter caller settings, such as a shorter read
+timeout or HTTPS-only policy, can still apply. Both routes use the same executor
+and the same redacted diagnostics, JSON POSTs, bounded body reads and concurrency
+permits.
+
+```rust,no_run
+use planchet_transport::{BasicAuth, HttpConfig, HttpTransport, reqwest};
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+// Configure trusted TLS roots and/or proxies on this application-owned builder.
+let builder = reqwest::Client::builder();
+let transport = HttpTransport::with_client_builder(
+    builder,
+    reqwest::Url::parse("https://node.example/wallet/main?rpc=1")?,
+    Some(BasicAuth::new("rpc-user", "rpc-password")),
+    HttpConfig::default(),
+)?;
+# Ok(())
+# }
+```
 
 The default cap is 64 MiB with 8 concurrent requests, a 10-second connect timeout,
 and a 60-second total timeout. Configuration must use positive limits/deadlines.

@@ -38,8 +38,26 @@ impl Default for HttpConfig {
         }
     }
 }
-/// HTTP only. Endpoints must be explicitly configured on a trusted connection.
-/// Redirects, proxy discovery, compression, TLS and automatic retries are disabled.
+impl HttpConfig {
+    fn validate(&self) -> Result<(), Error> {
+        if self.max_in_flight == 0
+            || self.max_in_flight > Semaphore::MAX_PERMITS
+            || self.max_response_bytes == 0
+            || self.request_timeout.is_zero()
+            || self.connect_timeout.is_zero()
+        {
+            return Err(Error::InvalidConfiguration(
+                "limits and deadlines must be positive and concurrency within semaphore capacity",
+            ));
+        }
+        Ok(())
+    }
+}
+/// Bounded HTTP transport with redacted diagnostics and no redirects or automatic retries.
+///
+/// [`Self::new`] uses strict plain HTTP with HTTP/1 and no proxy discovery.
+/// [`Self::with_client_builder`] preserves application-selected TLS, proxy and protocol
+/// settings while enforcing the transport's limits and deadlines.
 #[derive(Clone)]
 pub struct HttpTransport {
     client: reqwest::Client,
@@ -58,6 +76,8 @@ impl fmt::Debug for HttpTransport {
     }
 }
 impl HttpTransport {
+    /// Uses strict plain HTTP, HTTP/1 only and no proxies. The endpoint must have a
+    /// host and no userinfo, query or fragment; Basic auth usernames cannot contain `:`.
     pub fn new(endpoint: &str, auth: Option<BasicAuth>, config: HttpConfig) -> Result<Self, Error> {
         let endpoint = reqwest::Url::parse(endpoint)
             .map_err(|_| Error::InvalidConfiguration("invalid endpoint URL"))?;
@@ -74,26 +94,71 @@ impl HttpTransport {
                 "endpoint must have a host and no userinfo, query or fragment; use BasicAuth",
             ));
         }
-        if config.max_in_flight == 0
-            || config.max_in_flight > Semaphore::MAX_PERMITS
-            || config.max_response_bytes == 0
-            || config.request_timeout.is_zero()
-            || config.connect_timeout.is_zero()
-        {
-            return Err(Error::InvalidConfiguration(
-                "limits and deadlines must be positive and concurrency within semaphore capacity",
-            ));
-        }
+        config.validate()?;
         if auth.as_ref().is_some_and(|a| a.username.contains(':')) {
             return Err(Error::InvalidConfiguration(
                 "Basic authentication username cannot contain a colon",
             ));
         }
-        let client = reqwest::Client::builder()
-            .http1_only()
+        Self::build(
+            reqwest::Client::builder().http1_only().no_proxy(),
+            endpoint,
+            auth,
+            config,
+        )
+    }
+
+    /// Uses an application-configured reqwest client builder and an HTTP or HTTPS URL.
+    ///
+    /// Follows Alloy 1.8.3's
+    /// [`Http::with_client`](https://docs.rs/alloy-transport-http/1.8.3/alloy_transport_http/struct.Http.html#method.with_client)
+    /// custom-client seam, accepting a builder so redirects, retries, and connect/request
+    /// deadlines can be overridden on the final builder. The shared executor enforces
+    /// response-byte and concurrency limits, including queueing in the total deadline.
+    ///
+    /// The application chooses trusted TLS settings and proxy policy, and enables any
+    /// required reqwest features (using a compatible reqwest 0.12 dependency). This crate
+    /// enables no TLS backend. Protocol, proxy and other builder settings are preserved;
+    /// stricter caller settings, such as a shorter read timeout, can still apply.
+    ///
+    /// Full paths and queries are retained. URL userinfo uses reqwest's normal Basic auth
+    /// behavior, explicit `auth` takes precedence, and fragments are ignored by reqwest.
+    /// Basic auth is passed through without the strict constructor's username validation.
+    /// Endpoint, credentials and bodies are omitted from transport diagnostics.
+    pub fn with_client_builder(
+        builder: reqwest::ClientBuilder,
+        endpoint: reqwest::Url,
+        auth: Option<BasicAuth>,
+        config: HttpConfig,
+    ) -> Result<Self, Error> {
+        if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host_str().is_none() {
+            return Err(Error::InvalidConfiguration(
+                "endpoint must use http or https and have a host",
+            ));
+        }
+        config.validate()?;
+        Self::build(builder, endpoint, auth, config)
+    }
+
+    fn build(
+        builder: reqwest::ClientBuilder,
+        mut endpoint: reqwest::Url,
+        auth: Option<BasicAuth>,
+        config: HttpConfig,
+    ) -> Result<Self, Error> {
+        if auth.is_some() {
+            // reqwest extracts URL userinfo into an Authorization header and basic_auth
+            // appends another. Remove both components so explicit auth sends only one.
+            endpoint
+                .set_username("")
+                .map_err(|_| Error::InvalidConfiguration("invalid endpoint URL"))?;
+            endpoint
+                .set_password(None)
+                .map_err(|_| Error::InvalidConfiguration("invalid endpoint URL"))?;
+        }
+        let client = builder
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .no_proxy()
             .connect_timeout(config.connect_timeout)
             .timeout(config.request_timeout)
             .build()

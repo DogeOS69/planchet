@@ -3,7 +3,7 @@ mod support;
 use planchet_primitives::{Network, OutPoint};
 use planchet_provider::{
     BlockId, Client, ClientConfig, Error, Provider, UtxoStatus, UtxoUnknown,
-    transport::{BasicAuth, Error as TransportError, HttpConfig, HttpTransport},
+    transport::{BasicAuth, Error as TransportError, HttpConfig, HttpTransport, reqwest},
     types::{BlockTransactions, BlockVerbosity, SpendView, TransactionInputKind},
 };
 use serde_json::json;
@@ -1248,4 +1248,112 @@ async fn transport_ceiling_still_applies_to_explicit_larger_call_budgets() {
         }))
     ));
     server.finish();
+}
+
+#[tokio::test]
+async fn configured_route_preserves_url_and_sends_exactly_one_authorization() {
+    for (auth, expected) in [
+        (None, "Basic dXJsOnVzZXI6dXJsOnBhc3M="),
+        (
+            Some(BasicAuth::new("explicit:user", "pass:\r\n")),
+            "Basic ZXhwbGljaXQ6dXNlcjpwYXNzOg0K",
+        ),
+    ] {
+        let target = "/wallet/private%20wallet/rpc?token=private-token&n=2";
+        let server =
+            Server::start_with_target(vec![Step::result("getblockcount", json!([]), "7")], target);
+        let endpoint = server
+            .url
+            .replacen("http://", "http://url%3Auser:url%3Apass@", 1)
+            + target
+            + "#private-fragment";
+        let transport = HttpTransport::with_client_builder(
+            reqwest::Client::builder().no_proxy(),
+            endpoint.parse().unwrap(),
+            auth,
+            HttpConfig::default(),
+        )
+        .unwrap();
+        let debug = format!("{transport:?}");
+        for secret in ["url%3Auser", "url%3Apass", "explicit", "private"] {
+            assert!(!debug.contains(secret));
+        }
+        assert_eq!(Provider::new(transport).block_count().await.unwrap(), 7);
+        let requests = server.finish();
+        let headers = requests[0]["headers"].as_str().unwrap();
+        let auth: Vec<_> = headers
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .filter(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .map(|(_, value)| value.trim())
+            .collect();
+        assert_eq!(auth, [expected]);
+        assert!(!headers.contains("private-fragment"));
+        assert!(!headers.contains("url%3Auser"));
+    }
+}
+
+#[tokio::test]
+async fn configured_route_preserves_application_proxy_and_headers() {
+    let endpoint = "http://configured-proxy.invalid/wallet/main?rpc=1";
+    let proxy = Server::start_with_target(
+        vec![Step::result("getblockcount", json!([]), "7")],
+        endpoint,
+    );
+    let transport = HttpTransport::with_client_builder(
+        reqwest::Client::builder()
+            .no_proxy()
+            .proxy(reqwest::Proxy::http(&proxy.url).unwrap())
+            .user_agent("configured-application"),
+        endpoint.parse().unwrap(),
+        None,
+        HttpConfig::default(),
+    )
+    .unwrap();
+    assert_eq!(Provider::new(transport).block_count().await.unwrap(), 7);
+    let requests = proxy.finish();
+    assert!(
+        requests[0]["headers"]
+            .as_str()
+            .unwrap()
+            .to_ascii_lowercase()
+            .contains("user-agent: configured-application\r\n")
+    );
+}
+
+#[tokio::test]
+async fn configured_route_overrides_redirect_and_retry_policies() {
+    let destination = TcpListener::bind("127.0.0.1:0").unwrap();
+    destination.set_nonblocking(true).unwrap();
+    for status in [307, 503] {
+        let mut step = Step::body("getblockcount", json!([]), status, "unavailable");
+        step.extra_header = format!(
+            "Location: http://{}/\r\n",
+            destination.local_addr().unwrap()
+        );
+        let server = Server::start(vec![step]);
+        let transport = HttpTransport::with_client_builder(
+            reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::limited(10))
+                .retry(
+                    reqwest::retry::for_host("127.0.0.1")
+                        .no_budget()
+                        .classify_fn(|_| panic!("application retry policy must be overridden")),
+                ),
+            server.url.parse().unwrap(),
+            None,
+            HttpConfig::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            Provider::new(transport).block_count().await,
+            Err(Error::HttpStatus { status: actual }) if actual == status
+        ));
+        assert_eq!(server.finish().len(), 1);
+        assert_eq!(
+            destination.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+    }
 }

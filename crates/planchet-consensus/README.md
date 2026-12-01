@@ -11,7 +11,7 @@ bindings even with `force-soft`; these are visible in Cargo's dependency graph.
 | Configuration | Available functionality |
 | --- | --- |
 | `default-features = false` | `no_std`, no allocator: CompactSize, borrowed transactions/headers/blocks, SHA256d IDs, checked whole-block Merkle roots, Script reading, inclusion/proof reading |
-| `alloc` (default) | Also expose `transaction` and `sighash` modules and `TxRef::signature_hash` for offline signing |
+| `alloc` (default) | Also expose `transaction` and `sighash` modules, including `SignableTransaction` and `TxRef::signature_hash` for offline signing |
 | `std` | Implies `alloc`, forwards primitives' `std` feature |
 | `pow-scrypt` | Optional native scrypt tools, implies `alloc`; does not validate AuxPoW mining commitments |
 | `keccak` | Forward primitives' portable `keccak256` API (Keccak-256, not SHA3-256) |
@@ -66,8 +66,8 @@ fn inspect(raw_block: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
   Transaction `version` is signed `i32`; `version_bits` retains its `u32` bits.
 - With `alloc`, `TxRef::signature_hash(input_index, script_code, SighashType)`
   returns `Result<Sighash, SighashError>` for the six defined legacy modes.
-  Like Alloy 1.8.3's consensus `SignableTransaction::signature_hash`, this is a
-  signing digest API, adapted to Dogecoin's per-input scriptCode and SHA256d.
+  Like [Alloy 1.8.3's consensus `SignableTransaction::signature_hash`](https://github.com/alloy-rs/alloy/blob/v1.8.3/crates/consensus/src/transaction/mod.rs),
+  this is a signing digest API, adapted to Dogecoin's per-input scriptCode and SHA256d.
   It encodes a signing preimage directly from the validated borrowed fields,
   without converting to an owned transaction or cloning a transaction.
   Original scriptSigs are ignored; `txid()` independently hashes the complete
@@ -85,6 +85,21 @@ fn inspect(raw_block: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
   `legacy_sighash_for_signing` shares the same encoder.
   Historical `legacy_sighash` retains arbitrary `u32` modes and uint256::ONE
   for missing inputs/SINGLE outputs. None of these APIs executes Script.
+- With `alloc`, `sighash::SignableTransaction` exposes the same default
+  `signature_hash(input_index, script_code, SighashType)` for native `Transaction`,
+  `TxRef`, and external already-decoded host types through a local newtype.
+  Implement `signing_version() -> i32`, `signing_lock_time() -> u32`,
+  `signing_inputs() -> impl ExactSizeIterator<Item = (OutPoint, u32)>`, and
+  `signing_outputs() -> impl ExactSizeIterator<Item = (u64, &[u8])>`.
+  Iterators must expose all fields in transaction order with exact counts,
+  stable throughout a signing call. The default obtains each iterator once,
+  validates indices from their lengths, then uses the shared legacy encoder;
+  ANYONECANPAY stops after the selected input. Output scripts are borrowed,
+  with no transaction serialization/reparse or scriptSig/witness cloning.
+  The caller supplies prechecked scriptCode and enforces prevout and signing
+  policy. This consensus digest contract is independent of any PSBT or signer
+  implementation; the third-party newtype example is in
+  [`tests/signable_transaction.rs`](tests/signable_transaction.rs).
 - Input accessors: `bytes`, `previous_txid`, `vout`, `script_sig`,
   `script_sig_range`, `sequence`, `is_coinbase` (null outpoint). Output accessors:
   `bytes`, `value`, `value_wire_bytes`, `script_pubkey`, `script_pubkey_range`.

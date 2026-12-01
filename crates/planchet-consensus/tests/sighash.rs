@@ -3,8 +3,8 @@
 use planchet_consensus::{
     DecodeLimits, TxRef,
     sighash::{
-        SighashError, SighashType, historical_one, legacy_sighash, legacy_sighash_for_signing,
-        remove_code_separators,
+        SighashError, SighashType, SignableTransaction, historical_one, legacy_sighash,
+        legacy_sighash_for_signing, remove_code_separators,
     },
     transaction::{Transaction, TxIn, TxOut},
 };
@@ -142,6 +142,40 @@ fn hex(text: &str) -> Vec<u8> {
         .chunks_exact(2)
         .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect()
+}
+
+#[test]
+fn native_signable_paths_match_independent_six_mode_corpus() {
+    let tx = transaction();
+    let bytes = tx.encode();
+    let borrowed = TxRef::decode_exact(&bytes, DecodeLimits::default()).unwrap();
+    let script = [0xab, 1, 0xab, 0x51, 0xab];
+    for row in include_str!("fixtures/signable-sighash.tsv")
+        .lines()
+        .skip(1)
+    {
+        let fields: Vec<_> = row.split_whitespace().collect();
+        let index = fields[0].parse().unwrap();
+        let mode =
+            SighashType::from_u32(u32::from_str_radix(&fields[1][2..], 16).unwrap()).unwrap();
+        let expected = Sighash::from_wire_bytes(hex(fields[2]).try_into().unwrap());
+        assert_eq!(
+            tx.signature_hash(index, &script, mode),
+            Ok(expected),
+            "{row}"
+        );
+        assert_eq!(
+            SignableTransaction::signature_hash(&borrowed, index, &script, mode),
+            Ok(expected),
+            "{row}"
+        );
+        assert_eq!(borrowed.signature_hash(index, &script, mode), Ok(expected));
+        assert_eq!(
+            legacy_sighash_for_signing(&tx, index, &script, mode),
+            Ok(expected)
+        );
+        assert_eq!(legacy_sighash(&tx, index, &script, mode.to_u32()), expected);
+    }
 }
 
 #[test]

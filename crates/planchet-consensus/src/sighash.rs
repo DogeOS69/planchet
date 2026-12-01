@@ -100,7 +100,7 @@ fn clean_script_code(script: &[u8]) -> (Vec<u8>, usize) {
                     OP_PUSHDATA4 => 4,
                     _ => 0, // Direct push: the opcode itself gives the length.
                 };
-                let header_len = 1 + if script.len() - start - 1 >= length_bytes {
+                let header_len = 1 + if script.len() - start > length_bytes {
                     length_bytes
                 } else {
                     0

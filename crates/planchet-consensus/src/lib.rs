@@ -58,3 +58,30 @@ pub use inclusion::{
 pub use merkle::{MerkleError, merkle_root_checked};
 #[cfg(feature = "alloc")]
 pub use transaction::TxOut;
+
+/// Exact legacy wire length from script lengths, without allocation or validation.
+/// Includes canonical CompactSize counts and lengths, with no witness accounting.
+/// Returns `None` if a count, script length or total size is unrepresentable.
+pub fn legacy_transaction_encoded_len(
+    input_script_sig_lengths: impl IntoIterator<Item = usize>,
+    output_script_pubkey_lengths: impl IntoIterator<Item = usize>,
+) -> Option<usize> {
+    fn fields_len(lengths: impl IntoIterator<Item = usize>, fixed: usize) -> Option<usize> {
+        let mut count = 0u64;
+        let mut size = 0usize;
+        for length in lengths {
+            count = count.checked_add(1)?;
+            let prefix = compact_size::compact_size_len(u64::try_from(length).ok()?);
+            size = size
+                .checked_add(fixed)?
+                .checked_add(prefix)?
+                .checked_add(length)?;
+        }
+        size.checked_add(compact_size::compact_size_len(count))
+    }
+
+    // Version and locktime, then prevout + sequence per input and amount per output.
+    8usize
+        .checked_add(fields_len(input_script_sig_lengths, 36 + 4)?)?
+        .checked_add(fields_len(output_script_pubkey_lengths, 8)?)
+}

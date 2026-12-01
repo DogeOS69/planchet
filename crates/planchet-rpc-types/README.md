@@ -5,7 +5,7 @@ This crate uses no_std + alloc and has no default features.
 
 The optional `consensus` feature adds
 `BlockHeader::try_to_base_header(&self) -> Result<planchet_consensus::BaseHeader, BaseHeaderConversionError>`.
-It enables `planchet-consensus` without its default features; direct RPC-only
+It enables `planchet-consensus` with `alloc`; direct RPC-only
 consumers keep that dependency disabled. `planchet-provider` enables the feature.
 Following Alloy RPC's
 [`Header::into_consensus`](https://docs.rs/alloy-rpc-types-eth/1.8.3/alloy_rpc_types_eth/struct.Header.html#method.into_consensus)
@@ -34,6 +34,14 @@ through f64. Negative amounts, excess precision (including `0.0000000100`),
 out-of-i32 exponents, and results beyond u64::MAX are rejected. JSON grammar
 validation precedes the primitives' more permissive legacy decimal text parser.
 Wallet signed values live in `wallet.rs` and have their own signed contract.
+
+With `consensus`, both `TxOut` (`gettxout`) and `TransactionOutput` (an entry
+in `vout`) expose `try_to_consensus(&self)`, returning an owned
+`planchet_consensus::TxOut`. The conversion takes the exact u64 koinu value and
+decodes `scriptPubKey.hex` as ASCII hex pairs of either case. Empty scripts are
+valid. It preserves the script bytes and skips RPC metadata, including assembly
+and the output index, as well as script and payment policy checks. Malformed
+hex returns `TxOutConversionError`, which implements `core::error::Error`.
 
 Hash fields use the primitives' canonical Display/FromStr boundary. Verbose
 blocks with txids remain distinct from raw wire bytes; verbose transaction DTOs

@@ -1,4 +1,4 @@
-use planchet_rpc_types::{BlockHeader, BlockchainInfo};
+use planchet_rpc_types::{BlockHeader, BlockNumHash, BlockchainInfo};
 
 const TIP_HASH: &str = "1f1e1d1c1b1a191817161514131211100f0e0d0c0b0a09080706050403020100";
 const HEADER_HASH: &str = "3f3e3d3c3b3a393837363534333231302f2e2d2c2b2a29282726252423222120";
@@ -13,7 +13,7 @@ fn tip_uses_blocks_and_bestblockhash_even_when_headers_are_ahead() {
         }}"#
     ))
     .unwrap();
-    let observed = info.tip();
+    let observed: planchet_primitives::BlockNumHash = info.tip();
     assert_eq!(observed.number, 105);
     assert_eq!(
         observed.hash.to_wire_bytes(),
@@ -33,7 +33,7 @@ fn header_pair_preserves_stale_observation() {
         }}"#
     ))
     .unwrap();
-    let observed = header.num_hash();
+    let observed: BlockNumHash = header.num_hash();
     assert_eq!(observed.number, 104);
     assert_eq!(
         observed.hash.to_wire_bytes(),

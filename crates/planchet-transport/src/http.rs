@@ -117,8 +117,10 @@ impl HttpTransport {
     /// response-byte and concurrency limits, including queueing in the total deadline.
     ///
     /// The application chooses trusted TLS settings and proxy policy, and enables any
-    /// required reqwest features (using a compatible reqwest 0.12 dependency). This crate
-    /// enables no TLS backend. Protocol, proxy and other builder settings are preserved;
+    /// required reqwest features (unified with the exact pinned reqwest 0.12.28). This crate
+    /// enables no TLS backend. HTTPS fails with [`Error::InvalidConfiguration`] at
+    /// construction if reqwest was compiled without TLS, including with proxies or local
+    /// sockets. Protocol, proxy and other builder settings are preserved;
     /// stricter caller settings, such as a shorter read timeout, can still apply.
     ///
     /// Full paths and queries are retained. URL userinfo uses reqwest's normal Basic auth
@@ -137,6 +139,11 @@ impl HttpTransport {
             ));
         }
         config.validate()?;
+        if endpoint.scheme() == "https" && !reqwest_has_tls() {
+            return Err(Error::InvalidConfiguration(
+                "HTTPS requires an application-enabled reqwest TLS backend",
+            ));
+        }
         Self::build(builder, endpoint, auth, config)
     }
 
@@ -205,6 +212,29 @@ impl HttpTransport {
         Ok(Response { status, body })
     }
 }
+
+fn reqwest_has_tls() -> bool {
+    // In exact pinned reqwest 0.12.28, the public inherent tls_info method exists
+    // only with __tls. Stable Rust method resolution prefers that inherent method
+    // over this local fallback on the same receiver; without TLS we get None.
+    // Recheck this capability contract when changing the reqwest pin.
+    #[allow(dead_code)] // The fallback is unused when the inherent TLS method exists.
+    trait TlsInfoFallback {
+        fn tls_info(self, enabled: bool) -> Option<reqwest::ClientBuilder>;
+    }
+    impl TlsInfoFallback for reqwest::ClientBuilder {
+        fn tls_info(self, _: bool) -> Option<reqwest::ClientBuilder> {
+            None
+        }
+    }
+    // From<T> for Option<T> wraps the inherent result; Option's identity conversion
+    // preserves the fallback result. Only this disposable builder enables peer info:
+    // it is never built, and is dropped here without touching the caller's settings.
+    #[allow(clippy::useless_conversion)] // Identity conversion in the no-TLS graph.
+    let builder: Option<reqwest::ClientBuilder> = reqwest::Client::builder().tls_info(true).into();
+    builder.is_some()
+}
+
 fn map_error(error: reqwest::Error) -> Error {
     // reqwest errors include the endpoint URL; never retain or format them.
     if error.is_timeout() {

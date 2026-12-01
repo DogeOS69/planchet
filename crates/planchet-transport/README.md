@@ -32,8 +32,11 @@ for the reqwest redirect/retry controls this implementation configures explicitl
 application-configured `reqwest::ClientBuilder` and a `reqwest::Url`. It follows
 the custom-client seam in Alloy 1.8.3's
 [`Http::with_client`](https://docs.rs/alloy-transport-http/1.8.3/alloy_transport_http/struct.Http.html#method.with_client),
-using a builder to enforce policies before creating the final client. HTTP and
-HTTPS URLs with a host are accepted; full paths and queries are retained, URL
+using a builder to enforce policies before creating the final client. HTTP URLs
+with a host are accepted; HTTPS additionally requires a compiled reqwest TLS
+backend. Without TLS, HTTPS fails at construction with a redacted
+`InvalidConfiguration`, including when the builder configures proxies or a local
+socket. Full paths and queries are retained, URL
 userinfo follows reqwest's normal Basic auth behavior, and fragments are ignored
 by reqwest. Explicit `BasicAuth` removes both URL userinfo components before
 reqwest builds a request and sends a single Authorization header. Configured
@@ -41,7 +44,8 @@ Basic auth follows reqwest behavior, including usernames containing a colon;
 the strict constructor retains its username validation.
 
 The application chooses trusted TLS settings and proxy policy. Enable the
-desired TLS backend/features through a compatible reqwest 0.12 dependency and
+desired TLS backend/features through a compatible reqwest dependency that
+unifies with the exact resolved/pinned **0.12.28**, and
 configure trust roots, client identity or proxies on its builder. No TLS feature
 or dependency is enabled by planchet. HTTP version, TLS, proxies, default headers,
 DNS and other application builder settings are preserved. In particular, this
@@ -51,6 +55,20 @@ the supplied values. Other stricter caller settings, such as a shorter read
 timeout or HTTPS-only policy, can still apply. Both routes use the same executor
 and the same redacted diagnostics, JSON POSTs, bounded body reads and concurrency
 permits.
+
+For example, an application beside a checkout named `planchet` can select TLS in
+its own manifest (adjust the path for your checkout):
+
+```toml
+[package]
+name = "rpc-application"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+planchet-transport = { path = "../planchet/crates/planchet-transport", features = ["http"] }
+reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls"] }
+```
 
 ```rust,no_run
 use planchet_transport::{BasicAuth, HttpConfig, HttpTransport, reqwest};
@@ -67,6 +85,23 @@ let transport = HttpTransport::with_client_builder(
 # Ok(())
 # }
 ```
+
+The private capability check relies on the exact pinned reqwest 0.12.28 exposing
+the public inherent `ClientBuilder::tls_info(bool)` only with its `__tls`
+feature. Stable Rust method resolution gives that inherent method precedence
+over a local fallback trait method on the same receiver. Its `ClientBuilder`
+result becomes `Some` through `From<T> for Option<T>`; without TLS, the fallback
+returns `None` and Option's identity conversion preserves it. Peer information is
+enabled only on a disposable builder that is never built and is dropped locally;
+the application builder is untouched. Recheck this contract when changing the
+reqwest pin. This check uses no Cargo metadata, build script, or network probe.
+
+CI runs no-network constructor tests in a
+[standalone consumer workspace](../../tests/fixtures/http-tls/README.md) under
+both actual resolver graphs: no TLS and application-selected rustls. That
+fixture's separate lockfile keeps its TLS dependencies out of the main
+workspace's all-features graph and lockfile. No library test assumes TLS is absent
+when a downstream application enables it.
 
 The default cap is 64 MiB with 8 concurrent requests, a 10-second connect timeout,
 and a 60-second total timeout. Configuration must use positive limits/deadlines.

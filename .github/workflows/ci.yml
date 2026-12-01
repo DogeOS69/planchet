@@ -24,6 +24,13 @@ jobs:
       - name: Test workspace with all features
         run: cargo +1.91.0 test --locked --workspace --all-features
 
+      - name: Test HTTP constructors without TLS and with application-selected TLS
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target/http-tls-consumer
+        run: |
+          cargo +1.91.0 test --locked --manifest-path tests/fixtures/http-tls/Cargo.toml --no-default-features
+          cargo +1.91.0 test --locked --manifest-path tests/fixtures/http-tls/Cargo.toml --no-default-features --features application-tls
+
       - name: Test isolated Core 1.14.9 watch wallet
         timeout-minutes: 15
         run: python3 scripts/test-provider-wallet-regtest.py

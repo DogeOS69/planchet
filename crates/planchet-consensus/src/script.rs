@@ -3,7 +3,7 @@
 //! Decoding preserves non-minimal pushes. Template matching is byte-exact;
 //! neither decoding nor matching establishes consensus validity or spendability.
 use core::{fmt, iter::FusedIterator};
-use planchet_primitives::Hash160;
+use planchet_primitives::{Address, Hash160, Network};
 
 pub const OP_0: u8 = 0x00;
 pub const OP_PUSHDATA1: u8 = 0x4c;
@@ -147,6 +147,17 @@ pub fn p2sh_script(hash: Hash160) -> [u8; 23] {
     script[2..22].copy_from_slice(hash.as_wire_bytes());
     script[22] = OP_EQUAL;
     script
+}
+
+/// Extract the address from an exact Dogecoin Core legacy P2PKH or P2SH locking script.
+///
+/// The returned address uses the supplied network. Other scripts, including malformed
+/// templates, nonminimal pushes and trailing bytes, return `None`. This allocation-free
+/// lookup does not execute the script or establish ownership or spendability.
+pub fn address_from_script_pubkey(script: &[u8], network: Network) -> Option<Address> {
+    match_p2pkh(script)
+        .map(|hash| Address::p2pkh(network, hash))
+        .or_else(|| match_p2sh(script).map(|hash| Address::p2sh(network, hash)))
 }
 
 /// Tests the leading opcode only; no claim about relay policy or payload shape.
@@ -478,6 +489,38 @@ mod tests {
         assert_eq!(match_p2sh(&nonminimal), None);
         assert!(is_op_return(&[OP_RETURN, OP_PUSHDATA4]));
         assert!(!is_op_return(&[1, OP_RETURN]));
+    }
+
+    #[test]
+    fn script_pubkey_address_preserves_kind_payload_and_network() {
+        use planchet_primitives::AddressKind;
+
+        let p2pkh = b"\x76\xa9\x14abcdefghijklmnopqrst\x88\xac";
+        let p2sh = b"\xa9\x14tsrqponmlkjihgfedcba\x87";
+        for network in [Network::Mainnet, Network::Testnet, Network::Regtest] {
+            for (script, kind, payload) in [
+                (&p2pkh[..], AddressKind::P2pkh, b"abcdefghijklmnopqrst"),
+                (&p2sh[..], AddressKind::P2sh, b"tsrqponmlkjihgfedcba"),
+            ] {
+                let address = address_from_script_pubkey(script, network).unwrap();
+                assert_eq!(address.kind(), kind);
+                assert_eq!(address.payload().as_wire_bytes(), payload);
+                assert_eq!(address.network(), network);
+            }
+        }
+    }
+
+    #[test]
+    fn unsupported_or_inexact_script_pubkeys_have_no_address() {
+        for script in [
+            &b""[..],
+            &b"\x6a\x01a"[..],
+            &b"\xa9\x14abcdefghijklmnopqrs"[..],
+            &b"\xa9\x14tsrqponmlkjihgfedcba\x87\x51"[..],
+            &b"\x76\xa9\x4c\x14abcdefghijklmnopqrst\x88\xac"[..],
+        ] {
+            assert_eq!(address_from_script_pubkey(script, Network::Regtest), None);
+        }
     }
 
     #[cfg(feature = "alloc")]

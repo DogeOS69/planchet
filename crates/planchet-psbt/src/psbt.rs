@@ -10,7 +10,9 @@ use planchet_consensus::sighash::{SighashError, SighashType, legacy_sighash_for_
 use planchet_consensus::transaction::{
     PaymentBudget, PaymentError, PaymentSummary, Prevout, Transaction, TxOut, encode_compact_size,
 };
-use planchet_consensus::{DecodeError, DecodeLimits, compact_size::decode_compact_size};
+use planchet_consensus::{
+    DecodeError, DecodeLimits, compact_size::decode_compact_size, legacy_transaction_encoded_len,
+};
 use planchet_crypto::K256VerifyingKey;
 use planchet_primitives::{Sighash, hash160};
 
@@ -531,11 +533,15 @@ impl PsbtV0 {
             return Err(Error::AlreadyFinalized);
         }
         check_mode(map, sighash_type)?;
-        let mut worst = self.unsigned.clone();
-        for input in &mut worst.inputs {
-            input.script_sig = vec![0; 139];
-        }
-        budget.check(&self.unsigned, prevouts, worst.encode().len())?;
+        let worst_size = legacy_transaction_encoded_len(
+            self.unsigned.inputs.iter().map(|_| 139),
+            self.unsigned
+                .outputs
+                .iter()
+                .map(|output| output.script_pubkey.len()),
+        )
+        .ok_or(PaymentError::Overflow)?;
+        budget.check(&self.unsigned, prevouts, worst_size)?;
         let digest = legacy_sighash_for_signing(
             &self.unsigned,
             input_index,
@@ -640,7 +646,8 @@ impl PsbtV0 {
                 .retain(|entry| !matches!(entry.key.first(), Some(2..=6)));
             map.insert(vec![7], script)?;
         }
-        let summary = budget.check(&transaction, prevouts, transaction.encode().len())?;
+        let size = transaction.encoded_len().ok_or(PaymentError::Overflow)?;
+        let summary = budget.check(&transaction, prevouts, size)?;
         *self = finalized;
         Ok(SignedPayment {
             transaction,
@@ -664,7 +671,8 @@ impl PsbtV0 {
             verify_final(self, index, prevout, script)?;
             transaction.inputs[index].script_sig = script.into();
         }
-        let summary = budget.check(&transaction, prevouts, transaction.encode().len())?;
+        let size = transaction.encoded_len().ok_or(PaymentError::Overflow)?;
+        let summary = budget.check(&transaction, prevouts, size)?;
         Ok(SignedPayment {
             transaction,
             summary,

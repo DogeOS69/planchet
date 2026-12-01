@@ -99,6 +99,14 @@ impl Transaction {
         bytes
     }
 
+    /// Exact legacy wire length, including the actual scriptSigs, or `None` on overflow.
+    pub fn encoded_len(&self) -> Option<usize> {
+        crate::legacy_transaction_encoded_len(
+            self.inputs.iter().map(|input| input.script_sig.len()),
+            self.outputs.iter().map(|output| output.script_pubkey.len()),
+        )
+    }
+
     /// Hash the actual transaction, including each original scriptSig.
     pub fn txid(&self) -> Txid {
         Txid::from_legacy_bytes(&self.encode())

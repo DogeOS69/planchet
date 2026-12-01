@@ -63,6 +63,16 @@ fn configured_http_remains_available_for_every_connection_route() {
         )
         .unwrap();
     }
+    assert_eq!(
+        HttpTransport::with_client_builder(
+            reqwest::Client::builder(),
+            "ftp://constructor.invalid/".parse().unwrap(),
+            None,
+            HttpConfig::default(),
+        )
+        .unwrap_err(),
+        Error::InvalidConfiguration("endpoint must use http or https and have a host")
+    );
 }
 
 #[test]

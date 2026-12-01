@@ -51,7 +51,8 @@ or dependency is enabled by planchet. HTTP version, TLS, proxies, default header
 DNS and other application builder settings are preserved. In particular, this
 route does not force HTTP/1 or disable proxies. The final builder always disables
 redirects and retries and sets `HttpConfig` connect/request timeouts, overriding
-the supplied values. Other stricter caller settings, such as a shorter read
+the supplied values. Users needing stricter connect or total timeouts must set
+`HttpConfig`. Other stricter caller settings, such as a shorter read
 timeout or HTTPS-only policy, can still apply. Both routes use the same executor
 and the same redacted diagnostics, JSON POSTs, bounded body reads and concurrency
 permits.
@@ -70,20 +71,20 @@ planchet-transport = { path = "../planchet/crates/planchet-transport", features 
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls"] }
 ```
 
-```rust,no_run
+```rust
 use planchet_transport::{BasicAuth, HttpConfig, HttpTransport, reqwest};
 
-# fn main() -> Result<(), Box<dyn std::error::Error>> {
-// Configure trusted TLS roots and/or proxies on this application-owned builder.
-let builder = reqwest::Client::builder();
-let transport = HttpTransport::with_client_builder(
-    builder,
-    reqwest::Url::parse("https://node.example/wallet/main?rpc=1")?,
-    Some(BasicAuth::new("rpc-user", "rpc-password")),
-    HttpConfig::default(),
-)?;
-# Ok(())
-# }
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Configure trusted TLS roots and/or proxies on this application-owned builder.
+    let builder = reqwest::Client::builder();
+    let _transport = HttpTransport::with_client_builder(
+        builder,
+        reqwest::Url::parse("https://node.example/wallet/main?rpc=1")?,
+        Some(BasicAuth::new("rpc-user", "rpc-password")),
+        HttpConfig::default(),
+    )?;
+    Ok(())
+}
 ```
 
 The private capability check relies on the exact pinned reqwest 0.12.28 exposing

@@ -3,6 +3,15 @@
 Dogecoin Core 1.14.9 JSON DTOs. Rust 2024, MSRV 1.91. Release license pending.
 This crate uses no_std + alloc and has no default features.
 
+`BlockNumHash { number: u64, hash: BlockHash }` is re-exported from
+`planchet-primitives`. Its const constructor and value shape are inspired by
+Alloy's `BlockNumHash` in `alloy-eips`. `BlockchainInfo::tip()` returns
+`blocks`/`bestblockhash`, never `headers`; `BlockHeader::num_hash()` returns
+`height`/`hash`, including stale
+headers. Both borrow the observation and require no optional features. The pair
+reflects reported values without RPC calls, validation or hash recomputation;
+it does not guarantee active-chain inclusion or finality.
+
 The optional `consensus` feature adds
 `BlockHeader::try_to_base_header(&self) -> Result<planchet_consensus::BaseHeader, BaseHeaderConversionError>`.
 It enables `planchet-consensus` with `alloc`; direct RPC-only

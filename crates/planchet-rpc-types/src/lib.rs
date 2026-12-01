@@ -30,6 +30,8 @@ pub enum BlockId {
     Latest,
 }
 
+pub use planchet_primitives::BlockNumHash;
+
 /// Serde at the RPC boundary uses the primitives' canonical display/parser contract.
 pub mod hash {
     use super::*;
@@ -84,6 +86,16 @@ pub struct BlockchainInfo {
     pub pruneheight: Option<u64>,
 }
 
+impl BlockchainInfo {
+    /// Returns this observation's `blocks` and `bestblockhash` as a pair.
+    /// Uses `blocks`, never `headers`, which may be ahead.
+    /// Copies reported values without RPC calls, validation or recomputation;
+    /// the observation does not guarantee active-chain inclusion or finality.
+    pub const fn tip(&self) -> BlockNumHash {
+        BlockNumHash::new(self.blocks, self.bestblockhash)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct BlockHeader {
     #[serde(with = "hash")]
@@ -105,6 +117,16 @@ pub struct BlockHeader {
     pub previousblockhash: Option<BlockHash>,
     #[serde(default, deserialize_with = "optional_hash::deserialize")]
     pub nextblockhash: Option<BlockHash>,
+}
+
+impl BlockHeader {
+    /// Returns this observation's `height` and `hash`, including for stale
+    /// headers (`confirmations == -1`).
+    /// Copies reported values without RPC calls, validation or recomputation;
+    /// the observation does not guarantee active-chain inclusion or finality.
+    pub const fn num_hash(&self) -> BlockNumHash {
+        BlockNumHash::new(self.height, self.hash)
+    }
 }
 
 /// Verbosity 1: txids only. This DTO cannot be converted into a serialized block.

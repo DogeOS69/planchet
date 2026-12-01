@@ -26,6 +26,22 @@ pub use hash::{
 };
 pub use network::{ChainParams, Network, ParseNetworkError};
 
+/// A block number and hash, inspired by Alloy's `BlockNumHash` in `alloy-eips`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlockNumHash {
+    /// The block height.
+    pub number: u64,
+    /// The block hash.
+    pub hash: BlockHash,
+}
+
+impl BlockNumHash {
+    /// Creates a block number/hash pair.
+    pub const fn new(number: u64, hash: BlockHash) -> Self {
+        Self { number, hash }
+    }
+}
+
 /// A transaction output identified by its wire-order transaction ID and output index.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct OutPoint {

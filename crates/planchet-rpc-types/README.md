@@ -3,6 +3,29 @@
 Dogecoin Core 1.14.9 JSON DTOs. Rust 2024, MSRV 1.91. Release license pending.
 This crate uses no_std + alloc and has no default features.
 
+The optional `consensus` feature adds
+`BlockHeader::try_to_base_header(&self) -> Result<planchet_consensus::BaseHeader, BaseHeaderConversionError>`.
+It enables `planchet-consensus` without its default features; direct RPC-only
+consumers keep that dependency disabled. `planchet-provider` enables the feature.
+Following Alloy RPC's
+[`Header::into_consensus`](https://docs.rs/alloy-rpc-types-eth/1.8.3/alloy_rpc_types_eth/struct.Header.html#method.into_consensus)
+boundary, this general-purpose conversion borrows the observation and checks it
+instead of consuming an already-stored consensus header. It allocates nothing,
+preserves the typed version (including AuxPoW flags), nonce and Merkle root,
+checks that time fits u32, and verifies the SHA256d block ID against the reported
+hash. Height zero accepts an absent or zero parent; positive heights require a
+nonzero parent. It does not establish a network's genesis identity.
+
+Compact `bits` is a raw u32 parsed from 1..=8 ASCII hex digits of either case,
+with an optional single lowercase `0x` prefix for client compatibility. Signs,
+whitespace, empty digits, and longer values are rejected. Conversion does not
+validate the target, PoW, AuxPoW, chain inclusion, finality, or RPC metadata.
+The result encodes only the 80-byte base header, including for merge-mined
+blocks: no RPC calls, AuxPoW proof synthesis, or complete wire-header/block
+reconstruction. Public typed errors distinguish timestamp overflow, invalid bits,
+nonzero genesis parent, absent/zero non-genesis parent, and mismatched
+reported/computed hashes. They implement `core::error::Error` in this no_std crate.
+
 `JsonNumber` preserves the validated JSON number token, including exponent and
 trailing zeroes, using `serde_json::value::RawValue`. `RpcAmount` validates that
 raw token with `planchet_primitives::Amount::from_doge_str`, exposes exact u64

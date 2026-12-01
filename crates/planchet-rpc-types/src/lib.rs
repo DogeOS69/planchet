@@ -3,6 +3,11 @@
 #![forbid(unsafe_code)]
 extern crate alloc;
 
+#[cfg(feature = "consensus")]
+mod base_header;
+#[cfg(feature = "consensus")]
+pub use base_header::BaseHeaderConversionError;
+
 mod number;
 use alloc::{string::String, vec::Vec};
 pub use number::{AmountError, JsonNumber, RpcAmount};

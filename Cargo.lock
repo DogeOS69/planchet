@@ -660,6 +660,7 @@ dependencies = [
 name = "planchet-rpc-types"
 version = "0.1.0"
 dependencies = [
+ "planchet-consensus",
  "planchet-primitives",
  "serde",
  "serde_json",

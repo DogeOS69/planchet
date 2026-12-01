@@ -47,7 +47,7 @@ pub mod sighash;
 #[cfg(feature = "alloc")]
 pub mod transaction;
 
-pub use block::{BlockRef, Transactions, Txids};
+pub use block::{BlockIntegrityError, BlockRef, Transactions, Txids};
 pub use borrowed::{Inputs, Outputs, TxInRef, TxOutRef, TxRef};
 pub use decode::{DecodeError, DecodeLimits};
 pub use header::{AuxPowRef, BaseHeader, MerkleBranch, ParentCoinbaseRef, WireHeader};

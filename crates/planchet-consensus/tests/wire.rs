@@ -1,8 +1,8 @@
 //! Independent fixed fixtures protect byte order, signed-wire IDs, layout,
 //! parent witness handling, and exact resource/consumption contracts.
 use planchet_consensus::{
-    AuxPowRef, BaseHeader, BlockRef, DecodeError, DecodeLimits, MerkleError, ParentCoinbaseRef,
-    TxRef, WireHeader, compact_size::*, merkle_root_checked,
+    AuxPowRef, BaseHeader, BlockIntegrityError, BlockRef, DecodeError, DecodeLimits, MerkleError,
+    ParentCoinbaseRef, TxRef, WireHeader, compact_size::*, merkle_root_checked,
 };
 use planchet_primitives::Txid;
 
@@ -98,7 +98,9 @@ fn core_and_current_fixture_cross_checks() {
             block.tx_merkle_root().unwrap().to_wire_bytes(),
             rpc(fields[2])
         );
-        block.check_tx_merkle_root().unwrap();
+        let expected = planchet_primitives::BlockHash::from_wire_bytes(rpc(fields[1]));
+        assert_eq!(block.check_integrity(Some(expected)), Ok(expected));
+        assert_eq!(block.check_integrity(None), Ok(expected));
         let header_len: usize = fields[3].parse().unwrap();
         assert_eq!(block.header().bytes(), &bytes[..header_len]);
         assert_eq!(block.header().base().encode(), bytes[..80]);
@@ -661,12 +663,28 @@ fn mutation_is_rejected_at_leaf_and_internal_levels_while_odd_padding_is_valid()
     assert!(merkle_root_checked([leaves[0], leaves[1], leaves[0]]).is_ok());
     let mut bad_root = FIXTURES[0].1.to_vec();
     bad_root[36] ^= 1;
-    assert!(matches!(
-        BlockRef::decode_exact(&bad_root, limits())
+    let block = BlockRef::decode_exact(&bad_root, limits()).unwrap();
+    let merkle = block.check_tx_merkle_root().unwrap_err();
+    assert!(matches!(merkle, MerkleError::RootMismatch { .. }));
+    let error = BlockIntegrityError::Merkle(merkle);
+    assert_eq!(block.check_integrity(None), Err(error));
+    let actual = block.header().block_id();
+    assert_eq!(block.check_integrity(Some(actual)), Err(error));
+    assert_eq!(error.to_string(), merkle.to_string());
+    assert_eq!(
+        core::error::Error::source(&error)
             .unwrap()
-            .check_tx_merkle_root(),
-        Err(MerkleError::RootMismatch { .. })
-    ));
+            .downcast_ref::<MerkleError>(),
+        Some(&merkle)
+    );
+    let expected = planchet_primitives::BlockHash::ZERO;
+    let mismatch = BlockIntegrityError::HashMismatch { expected, actual };
+    assert_eq!(block.check_integrity(Some(expected)), Err(mismatch));
+    assert!(core::error::Error::source(&mismatch).is_none());
+    assert_eq!(
+        mismatch.to_string(),
+        format!("expected block {expected}, decoded {actual}")
+    );
 }
 
 #[test]
@@ -712,11 +730,13 @@ fn block_merkle_check_rejects_mutated_suffixes_even_when_the_header_root_matches
         {
             mutated.extend_from_slice(tx);
         }
-        assert_eq!(
-            BlockRef::decode_exact(&mutated, limits())
-                .unwrap()
-                .check_tx_merkle_root(),
-            Err(MerkleError::Mutated)
-        );
+        let block = BlockRef::decode_exact(&mutated, limits()).unwrap();
+        assert_eq!(block.check_tx_merkle_root(), Err(MerkleError::Mutated));
+        for expected in [None, Some(block.header().block_id())] {
+            assert_eq!(
+                block.check_integrity(expected),
+                Err(BlockIntegrityError::Merkle(MerkleError::Mutated))
+            );
+        }
     }
 }

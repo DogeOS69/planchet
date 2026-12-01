@@ -4,8 +4,36 @@ use crate::{
     decode::{Cursor, bound, exact},
     merkle_root_checked,
 };
-use core::iter::FusedIterator;
-use planchet_primitives::{MerkleRoot, Txid};
+use core::{fmt, iter::FusedIterator};
+use planchet_primitives::{BlockHash, MerkleRoot, Txid};
+
+/// Failure of a decoded block's ID or transaction Merkle integrity check.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockIntegrityError {
+    HashMismatch {
+        expected: BlockHash,
+        actual: BlockHash,
+    },
+    Merkle(MerkleError),
+}
+impl fmt::Display for BlockIntegrityError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::HashMismatch { expected, actual } => {
+                write!(f, "expected block {expected}, decoded {actual}")
+            }
+            Self::Merkle(error) => error.fmt(f),
+        }
+    }
+}
+impl core::error::Error for BlockIntegrityError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Merkle(error) => Some(error),
+            Self::HashMismatch { .. } => None,
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BlockRef<'a> {
@@ -65,6 +93,26 @@ impl<'a> BlockRef<'a> {
     }
     pub fn tx_merkle_root(&self) -> Result<MerkleRoot, MerkleError> {
         merkle_root_checked(self.txids())
+    }
+    /// Checks data integrity and returns the child header's block ID.
+    ///
+    /// Hashes the child header once, checks an optional external ID first, then
+    /// checks the transaction Merkle root including mutation detection. The
+    /// complete header and ordered raw transactions remain borrowed and accessible.
+    /// This does not verify PoW, AuxPoW, scripts, or chain membership.
+    pub fn check_integrity(
+        &self,
+        expected: Option<BlockHash>,
+    ) -> Result<BlockHash, BlockIntegrityError> {
+        let actual = self.header.block_id();
+        if let Some(expected) = expected
+            && expected != actual
+        {
+            return Err(BlockIntegrityError::HashMismatch { expected, actual });
+        }
+        self.check_tx_merkle_root()
+            .map_err(BlockIntegrityError::Merkle)?;
+        Ok(actual)
     }
     pub fn check_tx_merkle_root(&self) -> Result<(), MerkleError> {
         let actual = self.tx_merkle_root()?;

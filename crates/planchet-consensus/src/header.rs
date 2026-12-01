@@ -381,7 +381,7 @@ impl<'a> ParentCoinbaseRef<'a> {
     /// the portable software default streams without allocation.
     pub fn txid(&self) -> Txid {
         if !self.witness_encoding {
-            return Txid::from_wire_bytes(sha256d(self.bytes));
+            return Txid::from_legacy_bytes(self.bytes);
         }
         Txid::from_wire_bytes(sha256d_parts(&[
             &self.bytes[..4],

@@ -299,7 +299,7 @@ impl<T: Transport> Provider<T> {
             .call("getrawtransaction", (txid.to_string(), false))
             .await?;
         let bytes = decode_hex(&text, "getrawtransaction")?;
-        if Txid::from_wire_bytes(sha256d(&bytes)) != txid {
+        if Txid::from_legacy_bytes(&bytes) != txid {
             return Err(Error::InvalidResponse {
                 method: "getrawtransaction".into(),
                 reason: "returned transaction has a different txid",
@@ -365,7 +365,7 @@ impl<T: Transport> Provider<T> {
             .client
             .call("decoderawtransaction", [encode_hex(bytes)])
             .await?;
-        if info.txid != Txid::from_wire_bytes(sha256d(bytes)) {
+        if info.txid != Txid::from_legacy_bytes(bytes) {
             return Err(Error::InvalidResponse {
                 method: "decoderawtransaction".into(),
                 reason: "returned DTO has a different txid",
@@ -449,7 +449,7 @@ impl<T: Transport> Provider<T> {
     }
     /// Submit these exact signed bytes once. Caller owns reconciliation and any later retry.
     pub async fn broadcast(&self, signed_bytes: &[u8]) -> Result<Txid, Error> {
-        let txid = Txid::from_wire_bytes(sha256d(signed_bytes));
+        let txid = Txid::from_legacy_bytes(signed_bytes);
         match self
             .client
             .call::<_, RpcTxid>("sendrawtransaction", [encode_hex(signed_bytes)])

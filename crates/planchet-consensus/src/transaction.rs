@@ -4,7 +4,7 @@
 //! payment-policy boundary which rejects negative amounts and arithmetic overflow.
 use alloc::{collections::BTreeSet, vec::Vec};
 use core::fmt;
-use planchet_primitives::{FeeRate, OutPoint, Txid, sha256d};
+use planchet_primitives::{FeeRate, OutPoint, Txid};
 
 use crate::{DecodeError, DecodeLimits, TxRef};
 
@@ -101,7 +101,7 @@ impl Transaction {
 
     /// Hash the actual transaction, including each original scriptSig.
     pub fn txid(&self) -> Txid {
-        Txid::from_wire_bytes(sha256d(&self.encode()))
+        Txid::from_legacy_bytes(&self.encode())
     }
 
     pub fn builder(version: i32, lock_time: u32) -> TransactionBuilder {

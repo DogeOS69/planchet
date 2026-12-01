@@ -112,6 +112,14 @@ responses in the wrong mode fail decoding. Both modes check the returned block
 hash. `block_info` retains its existing signature and `header`, `size`, `tx`
 fields, sharing the default builder's execution and decoding path.
 
+`get_header(BlockId)` follows [Alloy's async header lookup API](https://docs.rs/alloy-provider/2.6.1/alloy_provider/trait.Provider.html#method.get_header),
+returning the existing verbose `types::BlockHeader`, with `get_header_by_hash`
+and `get_header_by_height` conveniences. It uses the same selector resolution
+and reorg semantics as the block reader, then calls `getblockheader(hash, true)`
+and validates the hash and any explicit height. `block_header(hash)` is unchanged;
+block verbosity settings do not affect headers. See `Provider::get_header`'s
+rustdoc for the usage sample and full selector contract.
+
 Verbose reads never construct a serialized transaction/block from incomplete
 verbose JSON. `raw_block_header` exact-decodes a complete native/AuxPoW
 `WireHeader`; an 80-byte AuxPoW base is rejected. `base_block_header` supports

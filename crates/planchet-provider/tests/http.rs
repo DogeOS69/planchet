@@ -239,6 +239,98 @@ async fn block_selectors_preflight_stop_on_lookup_error_and_check_height() {
 }
 
 #[tokio::test]
+async fn header_selectors_fetch_resolved_hashes_and_allow_stale_observations() {
+    let stale = FULL_BLOCK.replace("\"confirmations\": 1", "\"confirmations\": -1");
+    let server = Server::start(vec![
+        Step::result("getblockheader", json!([FULL_HASH, true]), FULL_BLOCK),
+        Step::result("getblockhash", json!([115]), &quote(FULL_HASH)),
+        Step::result("getblockheader", json!([FULL_HASH, true]), FULL_BLOCK),
+        Step::result("getbestblockhash", json!([]), &quote(FULL_HASH)),
+        Step::result("getblockheader", json!([FULL_HASH, true]), &stale),
+    ]);
+    // Header verbosity stays boolean true even in legacy getblock mode.
+    let p = Provider::new(transport(&server)).with_block_verbosity(BlockVerbosity::LegacyBoolean);
+    let by_hash = p
+        .get_header_by_hash(FULL_HASH.parse().unwrap())
+        .await
+        .unwrap();
+    let by_height = p.get_header_by_height(115).await.unwrap();
+    let latest = p.get_header(BlockId::Latest).await.unwrap();
+    for header in [&by_hash, &by_height, &latest] {
+        assert_eq!(header.hash.to_string(), FULL_HASH);
+        assert_eq!(header.height, 115);
+    }
+    assert_eq!(latest.confirmations, -1);
+    assert_eq!(server.finish().len(), 5); // No extra tip read or reorg retry.
+}
+
+#[tokio::test]
+async fn header_selectors_validate_resolved_hash_and_explicit_height() {
+    let hash = FULL_HASH.parse().unwrap();
+    for id in [BlockId::Hash(hash), BlockId::Height(115), BlockId::Latest] {
+        let mut steps = match id {
+            BlockId::Hash(_) => vec![],
+            BlockId::Height(height) => vec![Step::result(
+                "getblockhash",
+                json!([height]),
+                &quote(FULL_HASH),
+            )],
+            BlockId::Latest => vec![Step::result(
+                "getbestblockhash",
+                json!([]),
+                &quote(FULL_HASH),
+            )],
+        };
+        steps.push(Step::result(
+            "getblockheader",
+            json!([FULL_HASH, true]),
+            &header(GENESIS),
+        ));
+        let count = steps.len();
+        let server = Server::start(steps);
+        let p = Provider::new(transport(&server));
+        assert!(matches!(
+            p.get_header(id).await,
+            Err(Error::HashMismatch { expected, actual })
+                if expected == hash && actual == GENESIS.parse().unwrap()
+        ));
+        assert_eq!(server.finish().len(), count);
+    }
+    let server = Server::start(vec![
+        Step::result("getblockhash", json!([116]), &quote(FULL_HASH)),
+        Step::result("getblockheader", json!([FULL_HASH, true]), FULL_BLOCK),
+    ]);
+    let p = Provider::new(transport(&server));
+    assert!(matches!(
+        p.get_header_by_height(116).await,
+        Err(Error::InvalidResponse { method, reason: "returned header has a different height" })
+            if method == "getblockheader"
+    ));
+    assert_eq!(server.finish().len(), 2);
+}
+
+#[tokio::test]
+async fn header_selector_resolution_errors_stop_before_fetch() {
+    for (id, method, params) in [
+        (BlockId::Height(116), "getblockhash", json!([116])),
+        (BlockId::Latest, "getbestblockhash", json!([])),
+    ] {
+        let server = Server::start(vec![Step::body(
+            method,
+            params,
+            500,
+            r#"{"result":null,"error":{"code":-8,"message":"lookup failed"},"id":$ID}"#,
+        )]);
+        let p = Provider::new(transport(&server));
+        assert!(matches!(
+            p.get_header(id).await,
+            Err(Error::Rpc { method: actual, code: -8, status: 500, .. }) if actual == method
+        ));
+        assert_eq!(server.finish().len(), 1);
+    }
+}
+
+#[tokio::test]
 async fn block_builder_default_and_full_preserve_core_fixture() {
     fn require_send<T: Send>(value: T) -> T {
         value

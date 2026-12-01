@@ -48,6 +48,13 @@ impl<T: Transport> Provider<T> {
             .await
             .map(|v| v.0)
     }
+    async fn resolve_block_hash(&self, id: BlockId) -> Result<BlockHash, Error> {
+        match id {
+            BlockId::Hash(hash) => Ok(hash),
+            BlockId::Height(height) => self.block_hash(height).await,
+            BlockId::Latest => self.best_block_hash().await,
+        }
+    }
     pub async fn network_info(&self) -> Result<types::NetworkInfo, Error> {
         self.client.call("getnetworkinfo", [] as [u8; 0]).await
     }
@@ -185,6 +192,57 @@ impl<T: Transport> Provider<T> {
             })?;
         ensure_hash(hash, header.block_id())?;
         Ok(header)
+    }
+    /// Gets a typed verbose header by hash, active-chain height, or latest tip.
+    ///
+    /// Follows [Alloy's header lookup API](https://docs.rs/alloy-provider/2.6.1/alloy_provider/trait.Provider.html#method.get_header),
+    /// adapted to Core's existing [`types::BlockHeader`] and error semantics.
+    /// Hash selectors send one `getblockheader(hash, true)` RPC. Height selectors
+    /// first resolve with `getblockhash(height)`; latest resolves with
+    /// `getbestblockhash()`. Both then fetch the resolved hash, for two RPCs.
+    /// All selectors check the returned hash; explicit heights also check the
+    /// returned height. Lookup and fetch errors propagate unchanged.
+    ///
+    /// A reorg can make the resolved header stale (including confirmations of
+    /// -1). There is no extra tip read, active-chain guarantee, fallback, or
+    /// automatic retry. The `getblock` verbosity setting does not affect headers.
+    /// Creating or dropping an unpolled future sends no RPCs.
+    ///
+    /// Pin a subsequent block read to the header's observed hash, even if the
+    /// tip changes between calls:
+    ///
+    /// ```
+    /// use planchet_provider::{BlockId, Error, Provider, transport::Transport, types};
+    ///
+    /// async fn read_tip<T: Transport>(
+    ///     provider: &Provider<T>,
+    /// ) -> Result<(types::BlockHeader, types::Block), Error> {
+    ///     let header = provider.get_header(BlockId::Latest).await?;
+    ///     let block = provider.get_block_by_hash(header.hash).await?;
+    ///     // Both refer to the same hash, but neither proves ongoing active-chain inclusion.
+    ///     Ok((header, block))
+    /// }
+    /// ```
+    pub async fn get_header(&self, id: BlockId) -> Result<types::BlockHeader, Error> {
+        let hash = self.resolve_block_hash(id).await?;
+        let header = self.block_header(hash).await?;
+        if let BlockId::Height(height) = id
+            && header.height != height
+        {
+            return Err(Error::InvalidResponse {
+                method: "getblockheader".into(),
+                reason: "returned header has a different height",
+            });
+        }
+        Ok(header)
+    }
+    /// Gets a verbose header by hash. See [`Self::get_header`] for semantics.
+    pub async fn get_header_by_hash(&self, hash: BlockHash) -> Result<types::BlockHeader, Error> {
+        self.get_header(BlockId::Hash(hash)).await
+    }
+    /// Gets a verbose header by height. See [`Self::get_header`] for reorg semantics.
+    pub async fn get_header_by_height(&self, height: u64) -> Result<types::BlockHeader, Error> {
+        self.get_header(BlockId::Height(height)).await
     }
     pub async fn block_header(&self, hash: BlockHash) -> Result<types::BlockHeader, Error> {
         let header: types::BlockHeader = self
@@ -444,11 +502,7 @@ impl<'a, T: Transport> IntoFuture for GetBlock<'a, T> {
                     mode: self.provider.verbosity,
                 });
             }
-            let hash = match self.id {
-                BlockId::Hash(hash) => hash,
-                BlockId::Height(height) => self.provider.block_hash(height).await?,
-                BlockId::Latest => self.provider.best_block_hash().await?,
-            };
+            let hash = self.provider.resolve_block_hash(self.id).await?;
             let block = if !self.full {
                 // Preserve the existing numeric/boolean wire contract and typed decoder.
                 self.provider.block_info(hash).await?.into()

@@ -153,6 +153,25 @@ pub enum BlockTransactions {
     Full(Vec<BlockTransaction>),
 }
 impl BlockTransactions {
+    /// Iterates over transaction IDs by value in block order without allocating.
+    /// Full transactions yield their `txid`, not their witness `hash`.
+    pub fn hashes(&self) -> BlockTransactionHashes<'_> {
+        BlockTransactionHashes(match self {
+            Self::Hashes(hashes) => BlockTransactionHashesInner::Hashes(hashes.iter()),
+            Self::Full(transactions) => BlockTransactionHashesInner::Full(transactions.iter()),
+        })
+    }
+
+    /// Consumes the transactions and returns their IDs in block order.
+    /// Reuses the vector for `Hashes`; for `Full`, collects each transaction's
+    /// `txid`, not its witness `hash`.
+    pub fn into_hashes_vec(self) -> Vec<Txid> {
+        match self {
+            Self::Hashes(hashes) => hashes,
+            Self::Full(transactions) => transactions.into_iter().map(|tx| tx.txid).collect(),
+        }
+    }
+
     pub fn as_hashes(&self) -> Option<&[Txid]> {
         match self {
             Self::Hashes(hashes) => Some(hashes),
@@ -175,6 +194,58 @@ impl BlockTransactions {
         self.len() == 0
     }
 }
+
+/// An allocation-free iterator over a block's transaction IDs, in block order.
+///
+/// See [`BlockTransactions::hashes`].
+#[derive(Clone, Debug)]
+pub struct BlockTransactionHashes<'a>(BlockTransactionHashesInner<'a>);
+
+#[derive(Clone, Debug)]
+enum BlockTransactionHashesInner<'a> {
+    Hashes(core::slice::Iter<'a, Txid>),
+    Full(core::slice::Iter<'a, BlockTransaction>),
+}
+
+impl Iterator for BlockTransactionHashes<'_> {
+    type Item = Txid;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            BlockTransactionHashesInner::Hashes(hashes) => hashes.next().copied(),
+            BlockTransactionHashesInner::Full(transactions) => {
+                transactions.next().map(|tx| tx.txid)
+            }
+        }
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.len();
+        (len, Some(len))
+    }
+}
+
+impl ExactSizeIterator for BlockTransactionHashes<'_> {
+    fn len(&self) -> usize {
+        match &self.0 {
+            BlockTransactionHashesInner::Hashes(hashes) => hashes.len(),
+            BlockTransactionHashesInner::Full(transactions) => transactions.len(),
+        }
+    }
+}
+
+impl DoubleEndedIterator for BlockTransactionHashes<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        match &mut self.0 {
+            BlockTransactionHashesInner::Hashes(hashes) => hashes.next_back().copied(),
+            BlockTransactionHashesInner::Full(transactions) => {
+                transactions.next_back().map(|tx| tx.txid)
+            }
+        }
+    }
+}
+
+impl core::iter::FusedIterator for BlockTransactionHashes<'_> {}
 
 #[derive(Deserialize)]
 struct BlockFields<T> {
@@ -453,6 +524,102 @@ mod tests {
 
     const ID: &str = "5fd1843277d6785d2f0aabc5134275a08c0438033889270ed97b4cc0d0f7a1d1";
     const OTHER: &str = "91ad35ec9a22b3d1c451fea8523c4152eb875f2b6543ca573ba685af9d1949df";
+
+    fn transaction_ids(full: bool, ids: &[Txid]) -> BlockTransactions {
+        if full {
+            BlockTransactions::Full(
+                ids.iter()
+                    .map(|&txid| BlockTransaction {
+                        txid,
+                        // Deliberately distinct from every txid used by these tests.
+                        hash: Wtxid::from_rpc_hex(&"ff".repeat(32)).unwrap(),
+                        size: 0,
+                        vsize: 0,
+                        weight: None,
+                        version: 1,
+                        locktime: 0,
+                        vin: Vec::new(),
+                        vout: Vec::new(),
+                        hex: None,
+                    })
+                    .collect(),
+            )
+        } else {
+            BlockTransactions::Hashes(ids.to_vec())
+        }
+    }
+
+    #[test]
+    fn hashes_track_remaining_length_when_mixing_ends() {
+        let a: Txid = ID.parse().unwrap();
+        let b: Txid = OTHER.parse().unwrap();
+        let ids = [a, b, b, a, b];
+        for full in [false, true] {
+            let transactions = transaction_ids(full, &ids);
+            let mut hashes: BlockTransactionHashes<'_> = transactions.hashes();
+            assert_eq!(hashes.len(), 5);
+            assert_eq!(hashes.size_hint(), (5, Some(5)));
+            assert_eq!(hashes.next(), Some(a));
+            assert_eq!(hashes.next_back(), Some(b));
+            assert_eq!(hashes.len(), 3);
+            assert_eq!(hashes.size_hint(), (3, Some(3)));
+            assert_eq!(hashes.clone().collect::<Vec<_>>(), [b, b, a]);
+            assert_eq!(hashes.next_back(), Some(a));
+            assert_eq!(hashes.next(), Some(b));
+            assert_eq!(hashes.next_back(), Some(b));
+            assert_eq!(hashes.len(), 0);
+            assert_eq!(hashes.size_hint(), (0, Some(0)));
+            for _ in 0..2 {
+                assert_eq!(hashes.next(), None);
+                assert_eq!(hashes.next_back(), None);
+            }
+            assert_eq!(transactions.hashes().collect::<Vec<_>>(), ids);
+            assert_eq!(
+                transactions.hashes().rev().collect::<Vec<_>>(),
+                [b, a, b, b, a]
+            );
+        }
+    }
+
+    #[test]
+    fn hashes_and_consuming_conversion_handle_empty_variants() {
+        for full in [false, true] {
+            let transactions = transaction_ids(full, &[]);
+            let mut hashes = transactions.hashes();
+            assert_eq!(hashes.len(), 0);
+            assert_eq!(hashes.size_hint(), (0, Some(0)));
+            for _ in 0..2 {
+                assert_eq!(hashes.next(), None);
+                assert_eq!(hashes.next_back(), None);
+            }
+            assert!(transactions.into_hashes_vec().is_empty());
+        }
+    }
+
+    #[test]
+    fn into_hashes_vec_preserves_txid_order_and_duplicates() {
+        let ids = [
+            ID.parse().unwrap(),
+            OTHER.parse().unwrap(),
+            ID.parse().unwrap(),
+        ];
+        for full in [false, true] {
+            assert_eq!(transaction_ids(full, &ids).into_hashes_vec(), ids);
+        }
+    }
+
+    #[test]
+    fn into_hashes_vec_reuses_hashes_allocation() {
+        let mut ids = Vec::with_capacity(16);
+        ids.push(ID.parse().unwrap());
+        ids.push(OTHER.parse().unwrap());
+        let ptr = ids.as_ptr();
+        let capacity = ids.capacity();
+        let hashes = BlockTransactions::Hashes(ids).into_hashes_vec();
+        assert_eq!(hashes.as_ptr(), ptr);
+        assert_eq!(hashes.capacity(), capacity);
+        assert_eq!(hashes, [ID.parse().unwrap(), OTHER.parse().unwrap()]);
+    }
 
     #[test]
     fn full_transaction_preserves_reported_hash_optional_fields_and_order() {

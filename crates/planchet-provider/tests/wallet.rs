@@ -201,7 +201,7 @@ async fn wallet_listings_keep_signed_deltas_conflicts_and_pagination() {
     );
     assert_eq!(result.transactions[0].fee.as_ref().unwrap().koinu(), -1);
     assert_eq!(result.transactions[0].confirmations, Some(-2));
-    rpc.list_since_block(None, 1, true).await.unwrap();
+    rpc.list_since_block(None, 2, false).await.unwrap();
     let received = rpc.list_received_by_address(0, true, true).await.unwrap();
     assert_eq!(received[0].amount.koinu(), 1);
     assert_eq!(received[0].involves_watchonly, Some(true));
@@ -210,7 +210,7 @@ async fn wallet_listings_keep_signed_deltas_conflicts_and_pagination() {
     let calls = mock.calls.lock().unwrap();
     assert_eq!(calls[0].method, "listsinceblock");
     assert_eq!(calls[0].params, json!([HASH, 7, true]));
-    assert_eq!(calls[1].params, json!([null, 1, true]));
+    assert_eq!(calls[1].params, json!(["", 2, false]));
     assert_eq!(calls[2].method, "listreceivedbyaddress");
     assert_eq!(calls[2].params, json!([0, true, true]));
     assert_eq!(calls[3].method, "listtransactions");
@@ -443,6 +443,8 @@ async fn isolated_regtest_watch_import_read_and_rescan() {
     assert!(snapshot.outputs.is_empty());
     let best = rpc.best_block_hash().await.unwrap();
     rpc.list_since_block(Some(best), 1, true).await.unwrap();
+    let history = rpc.list_since_block(None, 1, true).await.unwrap();
+    assert_eq!(history.lastblock, best);
     rpc.list_transactions("*", 10, 0, true).await.unwrap();
     let info = rpc.wallet_info().await.unwrap();
     assert_eq!(info.walletversion, 130000);

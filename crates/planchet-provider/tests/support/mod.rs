@@ -44,6 +44,10 @@ pub struct Server {
 }
 impl Server {
     pub fn start(steps: Vec<Step>) -> Self {
+        Self::start_with_target(steps, "/")
+    }
+    pub fn start_with_target(steps: Vec<Step>, target: &str) -> Self {
+        let request_line = format!("POST {target} HTTP/1.1\r\n");
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -66,7 +70,7 @@ impl Server {
                     }
                 };
                 let (headers, request) = read_request(&mut stream);
-                assert!(headers.starts_with("POST / HTTP/1.1\r\n"));
+                assert!(headers.starts_with(&request_line));
                 assert!(
                     headers
                         .to_ascii_lowercase()

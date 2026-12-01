@@ -1,4 +1,5 @@
-//! Host transport seam. The optional HTTP implementation has no TLS/native dependencies.
+//! Host transport seam. The optional HTTP implementation enables no TLS/native dependencies;
+//! applications can supply a configured reqwest builder with their own TLS features.
 #![forbid(unsafe_code)]
 use std::{fmt, future::Future, pin::Pin, sync::Arc};
 
@@ -67,3 +68,5 @@ impl<T: Transport + ?Sized> Transport for Arc<T> {
 mod http;
 #[cfg(feature = "http")]
 pub use http::{BasicAuth, HttpConfig, HttpTransport};
+#[cfg(feature = "http")]
+pub use reqwest;

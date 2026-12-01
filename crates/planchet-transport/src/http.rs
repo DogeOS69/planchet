@@ -38,8 +38,26 @@ impl Default for HttpConfig {
         }
     }
 }
-/// HTTP only. Endpoints must be explicitly configured on a trusted connection.
-/// Redirects, proxy discovery, compression, TLS and automatic retries are disabled.
+impl HttpConfig {
+    fn validate(&self) -> Result<(), Error> {
+        if self.max_in_flight == 0
+            || self.max_in_flight > Semaphore::MAX_PERMITS
+            || self.max_response_bytes == 0
+            || self.request_timeout.is_zero()
+            || self.connect_timeout.is_zero()
+        {
+            return Err(Error::InvalidConfiguration(
+                "limits and deadlines must be positive and concurrency within semaphore capacity",
+            ));
+        }
+        Ok(())
+    }
+}
+/// Bounded HTTP transport with redacted diagnostics and no redirects or automatic retries.
+///
+/// [`Self::new`] uses strict plain HTTP with HTTP/1 and no proxy discovery.
+/// [`Self::with_client_builder`] preserves application-selected TLS, proxy and protocol
+/// settings while enforcing the transport's limits and deadlines.
 #[derive(Clone)]
 pub struct HttpTransport {
     client: reqwest::Client,
@@ -58,6 +76,8 @@ impl fmt::Debug for HttpTransport {
     }
 }
 impl HttpTransport {
+    /// Uses strict plain HTTP, HTTP/1 only and no proxies. The endpoint must have a
+    /// host and no userinfo, query or fragment; Basic auth usernames cannot contain `:`.
     pub fn new(endpoint: &str, auth: Option<BasicAuth>, config: HttpConfig) -> Result<Self, Error> {
         let endpoint = reqwest::Url::parse(endpoint)
             .map_err(|_| Error::InvalidConfiguration("invalid endpoint URL"))?;
@@ -74,26 +94,78 @@ impl HttpTransport {
                 "endpoint must have a host and no userinfo, query or fragment; use BasicAuth",
             ));
         }
-        if config.max_in_flight == 0
-            || config.max_in_flight > Semaphore::MAX_PERMITS
-            || config.max_response_bytes == 0
-            || config.request_timeout.is_zero()
-            || config.connect_timeout.is_zero()
-        {
-            return Err(Error::InvalidConfiguration(
-                "limits and deadlines must be positive and concurrency within semaphore capacity",
-            ));
-        }
+        config.validate()?;
         if auth.as_ref().is_some_and(|a| a.username.contains(':')) {
             return Err(Error::InvalidConfiguration(
                 "Basic authentication username cannot contain a colon",
             ));
         }
-        let client = reqwest::Client::builder()
-            .http1_only()
+        Self::build(
+            reqwest::Client::builder().http1_only().no_proxy(),
+            endpoint,
+            auth,
+            config,
+        )
+    }
+
+    /// Uses an application-configured reqwest client builder and an HTTP or HTTPS URL.
+    ///
+    /// Follows Alloy 1.8.3's
+    /// [`Http::with_client`](https://docs.rs/alloy-transport-http/1.8.3/alloy_transport_http/struct.Http.html#method.with_client)
+    /// custom-client seam, accepting a builder so redirects, retries, and connect/request
+    /// deadlines can be overridden on the final builder. The shared executor enforces
+    /// response-byte and concurrency limits, including queueing in the total deadline.
+    ///
+    /// The application chooses trusted TLS settings and proxy policy, and enables any
+    /// required reqwest features (unified with the exact pinned reqwest 0.12.28). This crate
+    /// enables no TLS backend. HTTPS fails with [`Error::InvalidConfiguration`] at
+    /// construction if reqwest was compiled without TLS, including with proxies or local
+    /// sockets. Protocol, proxy and other builder settings are preserved;
+    /// stricter caller settings, such as a shorter read timeout, can still apply.
+    ///
+    /// Full paths and queries are retained. URL userinfo uses reqwest's normal Basic auth
+    /// behavior, explicit `auth` takes precedence, and fragments are ignored by reqwest.
+    /// Basic auth is passed through without the strict constructor's username validation.
+    /// Endpoint, credentials and bodies are omitted from transport diagnostics.
+    pub fn with_client_builder(
+        builder: reqwest::ClientBuilder,
+        endpoint: reqwest::Url,
+        auth: Option<BasicAuth>,
+        config: HttpConfig,
+    ) -> Result<Self, Error> {
+        if !matches!(endpoint.scheme(), "http" | "https") || endpoint.host_str().is_none() {
+            return Err(Error::InvalidConfiguration(
+                "endpoint must use http or https and have a host",
+            ));
+        }
+        config.validate()?;
+        if endpoint.scheme() == "https" && !reqwest_has_tls() {
+            return Err(Error::InvalidConfiguration(
+                "HTTPS requires an application-enabled reqwest TLS backend",
+            ));
+        }
+        Self::build(builder, endpoint, auth, config)
+    }
+
+    fn build(
+        builder: reqwest::ClientBuilder,
+        mut endpoint: reqwest::Url,
+        auth: Option<BasicAuth>,
+        config: HttpConfig,
+    ) -> Result<Self, Error> {
+        if auth.is_some() {
+            // reqwest extracts URL userinfo into an Authorization header and basic_auth
+            // appends another. Remove both components so explicit auth sends only one.
+            endpoint
+                .set_username("")
+                .map_err(|_| Error::InvalidConfiguration("invalid endpoint URL"))?;
+            endpoint
+                .set_password(None)
+                .map_err(|_| Error::InvalidConfiguration("invalid endpoint URL"))?;
+        }
+        let client = builder
             .redirect(reqwest::redirect::Policy::none())
             .retry(reqwest::retry::never())
-            .no_proxy()
             .connect_timeout(config.connect_timeout)
             .timeout(config.request_timeout)
             .build()
@@ -140,6 +212,29 @@ impl HttpTransport {
         Ok(Response { status, body })
     }
 }
+
+fn reqwest_has_tls() -> bool {
+    // In exact pinned reqwest 0.12.28, the public inherent tls_info method exists
+    // only with __tls. Stable Rust method resolution prefers that inherent method
+    // over this local fallback on the same receiver; without TLS we get None.
+    // Recheck this capability contract when changing the reqwest pin.
+    #[allow(dead_code)] // The fallback is unused when the inherent TLS method exists.
+    trait TlsInfoFallback {
+        fn tls_info(self, enabled: bool) -> Option<reqwest::ClientBuilder>;
+    }
+    impl TlsInfoFallback for reqwest::ClientBuilder {
+        fn tls_info(self, _: bool) -> Option<reqwest::ClientBuilder> {
+            None
+        }
+    }
+    // From<T> for Option<T> wraps the inherent result; Option's identity conversion
+    // preserves the fallback result. Only this disposable builder enables peer info:
+    // it is never built, and is dropped here without touching the caller's settings.
+    #[allow(clippy::useless_conversion)] // Identity conversion in the no-TLS graph.
+    let builder: Option<reqwest::ClientBuilder> = reqwest::Client::builder().tls_info(true).into();
+    builder.is_some()
+}
+
 fn map_error(error: reqwest::Error) -> Error {
     // reqwest errors include the endpoint URL; never retain or format them.
     if error.is_timeout() {

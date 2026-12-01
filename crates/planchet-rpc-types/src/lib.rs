@@ -30,6 +30,24 @@ pub enum BlockId {
     Latest,
 }
 
+/// An observed block number/hash pair, following Alloy EIP-1898.
+/// No RPC calls, validation or hash recomputation; no guarantee of
+/// active-chain inclusion or finality.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct BlockNumHash {
+    /// The observed block height.
+    pub number: u64,
+    /// The reported block hash.
+    pub hash: BlockHash,
+}
+
+impl BlockNumHash {
+    /// Creates a number/hash pair without validating their relationship.
+    pub const fn new(number: u64, hash: BlockHash) -> Self {
+        Self { number, hash }
+    }
+}
+
 /// Serde at the RPC boundary uses the primitives' canonical display/parser contract.
 pub mod hash {
     use super::*;
@@ -84,6 +102,14 @@ pub struct BlockchainInfo {
     pub pruneheight: Option<u64>,
 }
 
+impl BlockchainInfo {
+    /// Returns this observation's `blocks` and `bestblockhash` as a pair.
+    /// Uses `blocks`, never `headers`, which may be ahead.
+    pub const fn tip(&self) -> BlockNumHash {
+        BlockNumHash::new(self.blocks, self.bestblockhash)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct BlockHeader {
     #[serde(with = "hash")]
@@ -105,6 +131,14 @@ pub struct BlockHeader {
     pub previousblockhash: Option<BlockHash>,
     #[serde(default, deserialize_with = "optional_hash::deserialize")]
     pub nextblockhash: Option<BlockHash>,
+}
+
+impl BlockHeader {
+    /// Returns this observation's `height` and `hash`, including for stale
+    /// headers (`confirmations == -1`).
+    pub const fn num_hash(&self) -> BlockNumHash {
+        BlockNumHash::new(self.height, self.hash)
+    }
 }
 
 /// Verbosity 1: txids only. This DTO cannot be converted into a serialized block.

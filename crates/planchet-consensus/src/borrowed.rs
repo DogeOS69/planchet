@@ -4,7 +4,7 @@ use crate::{
     decode::{Cursor, bound, exact},
 };
 use core::{iter::FusedIterator, ops::Range};
-use planchet_primitives::{Txid, sha256d};
+use planchet_primitives::Txid;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TxRef<'a> {
@@ -105,7 +105,7 @@ impl<'a> TxRef<'a> {
     }
     /// Hash the complete signed legacy wire bytes, preserving every script byte.
     pub fn txid(&self) -> Txid {
-        Txid::from_wire_bytes(sha256d(self.bytes))
+        Txid::from_legacy_bytes(self.bytes)
     }
     pub fn is_coinbase(&self) -> bool {
         self.input_count() == 1

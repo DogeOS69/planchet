@@ -76,6 +76,23 @@ fn hash_known_answers() {
 }
 
 #[test]
+fn core_genesis_legacy_txid_wire_and_rpc_order() {
+    let bytes = hex::<143>(concat!(
+        "01000000010000000000000000000000000000000000000000000000000000000000000000",
+        "ffffffff1004ffff001d0104084e696e746f6e646fffffffff010058850c020000004341",
+        "040184710fa689ad5023690c80f3a49c8f13f8d45b8c857fbcbc8bc4a8e4d3eb4b10f4",
+        "d4604fa08dce601aaf0f470216fe1b51850b4acf21b179c45070ac7b03a9ac00000000",
+    ));
+    let wire = hex("696ad20e2dd4365c7459b4a4a5af743d5e92c6da3229e6532cd605f6533f2a5b");
+    let rpc = "5b2a3f53f605d62c53e62932dac6925e3d74afa5a4b459745c36d42d0ed26a69";
+    let txid = Txid::from_legacy_bytes(&bytes);
+    assert_eq!(txid.to_wire_bytes(), wire);
+    assert_eq!(txid.to_string(), rpc);
+    assert_eq!(txid, Txid::from_rpc_hex(rpc).unwrap());
+    assert_eq!(txid, Txid::from_wire_bytes(wire));
+}
+
+#[test]
 fn core_genesis_headers_and_network_metadata() {
     let fixtures = [
         (

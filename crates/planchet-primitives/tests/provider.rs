@@ -34,4 +34,13 @@ fn ordinary_hashes_use_provider_for_both_rounds_and_multipart_input() {
     sha256d_parts(&[b"a", b"", b"bc"]);
     assert_eq!(PARTS_CALLS.load(Ordering::Relaxed), 2);
     assert_eq!(SHA_CALLS.load(Ordering::Relaxed), 5);
+
+    // Hash-only API: even non-transaction bytes go through exactly two rounds.
+    let txid = planchet_primitives::Txid::from_legacy_bytes(b"abc");
+    assert_eq!(
+        txid.to_wire_bytes(),
+        SoftwareCrypto.sha256(&SoftwareCrypto.sha256(b"abc"))
+    );
+    assert_eq!(SHA_CALLS.load(Ordering::Relaxed), 7);
+    assert_eq!(PARTS_CALLS.load(Ordering::Relaxed), 2);
 }

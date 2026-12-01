@@ -6,6 +6,11 @@ The tests use fixed expected results, not another path through the implementatio
   [Dogecoin Core v1.14.9 chainparams.cpp](https://github.com/dogecoin/dogecoin/blob/v1.14.9/src/chainparams.cpp).
   The three raw 80-byte headers encode those fields; their expected hashes are
   Core's literal genesis assertions. These catch byte order and network mixups.
+- The complete 143-byte genesis transaction is recorded in the consensus
+  `tests/fixtures/mainnet-genesis.bin` Core 1.14.9 fixture (after the 80-byte
+  header and one-byte transaction count). Its txid is Core's literal genesis
+  Merkle root from `chainparams.cpp`, since genesis has exactly one transaction.
+  The primitive test freezes the serialization and both wire/RPC hash orders.
 - Four address/payload pairs are the first four public address entries in
   [Core v1.14.9 base58_keys_valid.json](https://github.com/dogecoin/dogecoin/blob/v1.14.9/src/test/data/base58_keys_valid.json).
   They catch wrong prefixes, checksums, payloads, and accidental test/regtest inference.

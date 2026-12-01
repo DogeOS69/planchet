@@ -144,6 +144,24 @@ hash_type!(
     true,
     "Transaction identifier; text uses reversed wire bytes."
 );
+
+impl Txid {
+    /// Hash a complete legacy/non-witness consensus transaction serialization.
+    ///
+    /// Uses SHA256d through the configured crypto provider. This primitive
+    /// requires no allocator; the default software provider does not allocate.
+    /// Installed custom providers determine their own allocation behavior.
+    /// Hashes every supplied byte, including the original scriptSigs; does not
+    /// parse or validate transaction structure or signatures. For witness-encoded
+    /// transactions, such as a witnessed AuxPoW parent, the caller must exclude
+    /// marker, flags, and witness data.
+    /// Unlike [`Self::from_wire_bytes`], which wraps an already computed digest,
+    /// this method derives the digest from serialized transaction bytes.
+    pub fn from_legacy_bytes(bytes: &[u8]) -> Self {
+        Self::from_wire_bytes(sha256d(bytes))
+    }
+}
+
 hash_type!(
     Wtxid,
     32,

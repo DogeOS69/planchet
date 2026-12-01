@@ -377,8 +377,9 @@ impl<'a> ParentCoinbaseRef<'a> {
         }
     }
     /// Parent txid excludes marker, flags, and witness, even when retained in wire bytes.
-    /// Both hash rounds use the application provider through `sha256d_parts`;
-    /// the portable software default streams without allocation.
+    /// Both paths use the configured crypto provider for both hash rounds.
+    /// The witness path hashes stripped parts through `sha256d_parts`, which
+    /// streams without allocation with the default software provider.
     pub fn txid(&self) -> Txid {
         if !self.witness_encoding {
             return Txid::from_legacy_bytes(self.bytes);

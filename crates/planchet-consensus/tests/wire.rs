@@ -670,13 +670,14 @@ fn mutation_is_rejected_at_leaf_and_internal_levels_while_odd_padding_is_valid()
     assert_eq!(block.check_integrity(None), Err(error));
     let actual = block.header().block_id();
     assert_eq!(block.check_integrity(Some(actual)), Err(error));
-    assert_eq!(error.to_string(), merkle.to_string());
     assert_eq!(
-        core::error::Error::source(&error)
-            .unwrap()
-            .downcast_ref::<MerkleError>(),
-        Some(&merkle)
+        error.to_string(),
+        "block transaction Merkle integrity check failed"
     );
+    let source = core::error::Error::source(&error).unwrap();
+    assert_eq!(source.to_string(), merkle.to_string());
+    assert_ne!(error.to_string(), source.to_string());
+    assert_eq!(source.downcast_ref::<MerkleError>(), Some(&merkle));
     let expected = planchet_primitives::BlockHash::ZERO;
     let mismatch = BlockIntegrityError::HashMismatch { expected, actual };
     assert_eq!(block.check_integrity(Some(expected)), Err(mismatch));

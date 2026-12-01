@@ -22,7 +22,7 @@ impl fmt::Display for BlockIntegrityError {
             Self::HashMismatch { expected, actual } => {
                 write!(f, "expected block {expected}, decoded {actual}")
             }
-            Self::Merkle(error) => error.fmt(f),
+            Self::Merkle(_) => f.write_str("block transaction Merkle integrity check failed"),
         }
     }
 }

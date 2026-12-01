@@ -39,6 +39,18 @@ fn consensus_ids_and_merkle_pairs_use_the_application_provider() {
     .unwrap();
     block.header().block_id();
     assert_eq!(SHA_CALLS.load(Ordering::Relaxed), 4);
-    block.check_tx_merkle_root().unwrap();
-    assert!(SHA_CALLS.load(Ordering::Relaxed) >= 6);
+    let before = SHA_CALLS.load(Ordering::Relaxed);
+    let hash = block.check_integrity(None).unwrap();
+    // One child header and one transaction, each using two SHA-256 calls.
+    assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, 4);
+    let before = SHA_CALLS.load(Ordering::Relaxed);
+    assert_eq!(block.check_integrity(Some(hash)), Ok(hash));
+    assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, 4);
+    let before = SHA_CALLS.load(Ordering::Relaxed);
+    assert!(
+        block
+            .check_integrity(Some(planchet_primitives::BlockHash::ZERO))
+            .is_err()
+    );
+    assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, 2);
 }

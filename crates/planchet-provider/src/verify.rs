@@ -1,5 +1,5 @@
 use crate::Error;
-use planchet_consensus::{BlockRef, DecodeLimits};
+use planchet_consensus::{BlockIntegrityError, BlockRef, DecodeLimits};
 use planchet_primitives::BlockHash;
 
 /// An observation of successful structural decoding, block ID and transaction Merkle checking.
@@ -18,19 +18,15 @@ pub fn check_raw_block(bytes: &[u8], expected: Option<BlockHash>) -> Result<Bloc
             reason: "wire decode or resource limits",
         }
     })?;
-    let block_hash = block.header().block_id();
-    if let Some(expected) = expected
-        && expected != block_hash
-    {
-        return Err(Error::HashMismatch {
-            expected,
-            actual: block_hash,
-        });
-    }
-    block
-        .check_tx_merkle_root()
-        .map_err(|_| Error::InvalidBlock {
-            reason: "transaction Merkle root mismatch or mutation",
+    let block_hash = block
+        .check_integrity(expected)
+        .map_err(|error| match error {
+            BlockIntegrityError::HashMismatch { expected, actual } => {
+                Error::HashMismatch { expected, actual }
+            }
+            BlockIntegrityError::Merkle(_) => Error::InvalidBlock {
+                reason: "transaction Merkle root mismatch or mutation",
+            },
         })?;
     Ok(BlockCheck {
         block_hash,

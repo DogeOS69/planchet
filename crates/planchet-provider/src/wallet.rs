@@ -104,8 +104,8 @@ impl<T: Transport> Provider<T> {
         Ok(results)
     }
 
-    /// The three positional arguments used by core's anchored wallet scanner.
-    /// A null hash asks Core for history without a start marker.
+    /// List wallet transactions since the given block, or query history without
+    /// a start block by passing `None`.
     pub async fn list_since_block(
         &self,
         blockhash: Option<BlockHash>,
@@ -116,7 +116,8 @@ impl<T: Transport> Provider<T> {
             .call(
                 "listsinceblock",
                 (
-                    blockhash.map(|hash| hash.to_string()),
+                    // Dogecoin Core expects an empty string when there is no start block.
+                    blockhash.map(|hash| hash.to_string()).unwrap_or_default(),
                     target_confirmations,
                     include_watchonly,
                 ),

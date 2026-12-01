@@ -310,7 +310,7 @@ async fn header_selectors_validate_resolved_hash_and_explicit_height() {
 }
 
 #[tokio::test]
-async fn header_selector_resolution_errors_stop_before_fetch() {
+async fn header_selectors_preserve_lookup_and_fetch_errors() {
     for (id, method, params) in [
         (BlockId::Height(116), "getblockhash", json!([116])),
         (BlockId::Latest, "getbestblockhash", json!([])),
@@ -328,6 +328,22 @@ async fn header_selector_resolution_errors_stop_before_fetch() {
         ));
         assert_eq!(server.finish().len(), 1);
     }
+    let server = Server::start(vec![
+        Step::result("getblockhash", json!([115]), &quote(FULL_HASH)),
+        Step::body(
+            "getblockheader",
+            json!([FULL_HASH, true]),
+            500,
+            r#"{"result":null,"error":{"code":-5,"message":"Block not found"},"id":$ID}"#,
+        ),
+    ]);
+    let p = Provider::new(transport(&server));
+    assert!(matches!(
+        p.get_header_by_height(115).await,
+        Err(Error::Rpc { method, code: -5, message, status: 500, .. })
+            if method == "getblockheader" && message == "Block not found"
+    ));
+    assert_eq!(server.finish().len(), 2);
 }
 
 #[tokio::test]

@@ -202,6 +202,7 @@ impl<T: Transport> Provider<T> {
     /// `getbestblockhash()`. Both then fetch the resolved hash, for two RPCs.
     /// All selectors check the returned hash; explicit heights also check the
     /// returned height. Lookup and fetch errors propagate unchanged.
+    /// A missing block yields a Core RPC error.
     ///
     /// A reorg can make the resolved header stale (including confirmations of
     /// -1). There is no extra tip read, active-chain guarantee, fallback, or

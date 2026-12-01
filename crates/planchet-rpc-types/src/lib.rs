@@ -130,6 +130,20 @@ pub struct Block {
     pub transactions: BlockTransactions,
 }
 impl Block {
+    /// Computes the Dogecoin Merkle root from reported transaction IDs in block order.
+    /// Both representations use `txid`, not the witness `hash`, without allocating.
+    /// The caller can compare the result with [`BlockHeader::merkleroot`]; this
+    /// does not verify signed transaction bodies or proof of work.
+    ///
+    /// Returns an error for an empty tree or equal real siblings (before odd-tail
+    /// padding). See [`planchet_consensus::merkle_root_checked`].
+    #[cfg(feature = "consensus")]
+    pub fn calculate_transactions_root(
+        &self,
+    ) -> Result<MerkleRoot, planchet_consensus::MerkleError> {
+        planchet_consensus::merkle_root_checked(self.transactions.hashes())
+    }
+
     /// Decode a verbosity-2 response, retaining `Full` even for an empty `tx` array.
     /// A separate decoder is required because JSON alone cannot distinguish empty modes.
     pub fn deserialize_full<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -583,6 +597,60 @@ mod tests {
                 transactions.hashes().rev().collect::<Vec<_>>(),
                 [b, a, b, b, a]
             );
+        }
+    }
+
+    #[cfg(feature = "consensus")]
+    #[test]
+    fn calculated_root_matches_captured_ids_in_both_representations() {
+        let mut block = Block::deserialize_full(&mut serde_json::Deserializer::from_str(
+            include_str!("../../planchet-provider/tests/fixtures/regtest-115-verbose.json"),
+        ))
+        .unwrap();
+        let expected = block.header.merkleroot;
+        assert_eq!(block.calculate_transactions_root(), Ok(expected));
+        let ids = block.transactions.hashes().collect::<Vec<_>>();
+        assert_eq!(ids, [ID.parse().unwrap(), OTHER.parse().unwrap()]);
+        for full in [false, true] {
+            // The existing helper gives Full entries a distinct witness hash and
+            // no signed bodies; only the reported txids determine this root.
+            block.transactions = transaction_ids(full, &ids);
+            assert_eq!(block.calculate_transactions_root(), Ok(expected));
+            block.header.merkleroot = MerkleRoot::ZERO;
+            assert_eq!(block.calculate_transactions_root(), Ok(expected));
+            assert_ne!(expected, block.header.merkleroot);
+        }
+    }
+
+    #[cfg(feature = "consensus")]
+    #[test]
+    fn calculated_root_handles_odd_tail_empty_and_mutated_siblings() {
+        use planchet_consensus::MerkleError;
+
+        let header: BlockHeader = serde_json::from_str(include_str!(
+            "../../planchet-provider/tests/fixtures/regtest-115-verbose.json"
+        ))
+        .unwrap();
+        let a = ID.parse().unwrap();
+        let b = OTHER.parse().unwrap();
+        // Independently frozen with Python hashlib double-SHA256 over wire-order
+        // IDs: pair(pair(a, b), pair(a, a)). The odd a is padding, not mutation.
+        let odd_root = "f172472f8d5bafbf3cfe96f735b3fb30cd54fb7d0f636b7a1ba3616052478a1e"
+            .parse()
+            .unwrap();
+        for full in [false, true] {
+            for (ids, expected) in [
+                (&[a, b, a][..], Ok(odd_root)),
+                (&[][..], Err(MerkleError::Empty)),
+                (&[a, b, a, a][..], Err(MerkleError::Mutated)),
+            ] {
+                let block = Block {
+                    header: header.clone(),
+                    size: 0,
+                    transactions: transaction_ids(full, ids),
+                };
+                assert_eq!(block.calculate_transactions_root(), expected);
+            }
         }
     }
 

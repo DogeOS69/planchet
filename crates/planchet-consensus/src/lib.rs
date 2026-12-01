@@ -1,8 +1,8 @@
 //! Bounded, byte-preserving Dogecoin wire views. Rust 2024, MSRV 1.91.
 //!
-//! All borrowed decoders, iterators, hashes and Merkle checks work without
-//! `std` or `alloc`. `alloc` (default) enables the separately maintained owned
-//! transaction and signing modules; `std` implies `alloc`. Dependencies use
+//! Borrowed decoding, iteration, transaction IDs and Merkle checks work without
+//! `std` or `alloc`. `alloc` (default) enables owned transactions and legacy
+//! signing, including `TxRef::signature_hash`; `std` implies `alloc`. Dependencies use
 //! pure Rust implementations. All hashes use the application crypto provider,
 //! defaulting to portable software. `crypto-backend` forwards provider registration;
 //! `keccak` independently exposes primitives' optional Keccak-256 API.

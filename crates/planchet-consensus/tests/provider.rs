@@ -53,4 +53,32 @@ fn consensus_ids_and_merkle_pairs_use_the_application_provider() {
             .is_err()
     );
     assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, 2);
+
+    #[cfg(feature = "alloc")]
+    {
+        use planchet_consensus::{
+            sighash::{SighashError, SighashType, legacy_sighash, legacy_sighash_for_signing},
+            transaction::Transaction,
+        };
+        let tx = block.transactions().next().unwrap();
+        let owned = Transaction::from_ref(tx);
+        let before = SHA_CALLS.load(Ordering::Relaxed);
+        let digest = tx.signature_hash(0, &[0x51], SighashType::All).unwrap();
+        assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, 2);
+        let before = SHA_CALLS.load(Ordering::Relaxed);
+        assert_eq!(legacy_sighash(&owned, 0, &[0x51], 1), digest);
+        assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, 2);
+        let before = SHA_CALLS.load(Ordering::Relaxed);
+        assert_eq!(
+            legacy_sighash_for_signing(&owned, 0, &[0x51], SighashType::All),
+            Ok(digest)
+        );
+        assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, 2);
+        let before = SHA_CALLS.load(Ordering::Relaxed);
+        assert_eq!(
+            tx.signature_hash(usize::MAX, &[], SighashType::All),
+            Err(SighashError::InputIndex)
+        );
+        assert_eq!(SHA_CALLS.load(Ordering::Relaxed), before);
+    }
 }

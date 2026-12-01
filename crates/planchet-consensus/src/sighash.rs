@@ -1,8 +1,11 @@
 //! Core-compatible legacy SignatureHash. No Script VM is implied by this API.
-use crate::transaction::{Transaction, TxOut};
+use crate::{
+    TxRef,
+    transaction::{Transaction, encode_compact_size},
+};
 use alloc::vec::Vec;
 use core::fmt;
-use planchet_primitives::{Sighash, sha256d};
+use planchet_primitives::{OutPoint, Sighash, sha256d};
 
 /// Defined legacy modes accepted for new signatures.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -62,12 +65,23 @@ pub fn historical_one() -> Sighash {
     Sighash::from_wire_bytes(bytes)
 }
 
-/// Remove OP_CODESEPARATOR instructions, not bytes inside pushes. As in Core,
-/// malformed trailing instructions are retained unchanged after parsing stops.
+/// Remove OP_CODESEPARATOR instructions, not bytes inside pushes.
+/// Malformed trailing instructions are retained unchanged after parsing stops.
+/// This byte-cleaning contract differs from Core's signing serialization, which
+/// declares this full length but emits only through GetOp2's failure cursor.
 /// The caller supplies scriptCode after the last *executed* separator and any
 /// legacy FindAndDelete(signature) operation required by its Script context.
 pub fn remove_code_separators(script: &[u8]) -> Vec<u8> {
-    use crate::script::{Instruction, Instructions, OP_CODESEPARATOR};
+    clean_script_code(script).0
+}
+
+// Return the full cleaned script and the length Core actually emits. Keeping
+// both lengths preserves the public cleaner's malformed-suffix contract while
+// sharing opcode-aware separator detection with the signing serializer.
+fn clean_script_code(script: &[u8]) -> (Vec<u8>, usize) {
+    use crate::script::{
+        Instruction, Instructions, OP_CODESEPARATOR, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4,
+    };
     let mut result = Vec::with_capacity(script.len());
     let mut instructions = Instructions::new(script);
     loop {
@@ -76,13 +90,31 @@ pub fn remove_code_separators(script: &[u8]) -> Vec<u8> {
             Some(Ok(Instruction::Op(OP_CODESEPARATOR))) => {}
             Some(Ok(_)) => result.extend_from_slice(&script[start..instructions.position()]),
             Some(Err(_)) => {
+                // GetOp2 consumes the opcode, then the length field only if
+                // fully present, and no payload bytes on a truncated push.
+                // Instructions deliberately has a different public cursor
+                // contract on errors, so recover Core's cursor here instead.
+                let length_bytes = match script[start] {
+                    OP_PUSHDATA1 => 1,
+                    OP_PUSHDATA2 => 2,
+                    OP_PUSHDATA4 => 4,
+                    _ => 0, // Direct push: the opcode itself gives the length.
+                };
+                let header_len = 1 + if script.len() - start > length_bytes {
+                    length_bytes
+                } else {
+                    0
+                };
+                let emitted_len = result.len() + header_len;
                 result.extend_from_slice(&script[start..]);
-                break;
+                return (result, emitted_len);
             }
-            None => break,
+            None => {
+                let emitted_len = result.len();
+                return (result, emitted_len);
+            }
         }
     }
-    result
 }
 
 /// Historical verification semantics, including arbitrary 32-bit hash types and
@@ -98,41 +130,162 @@ pub fn legacy_sighash(
     {
         return historical_one();
     }
-    let mut signing = tx.clone();
-    for input in &mut signing.inputs {
-        input.script_sig.clear();
-    }
-    signing.inputs[input_index].script_sig = remove_code_separators(script_code);
-    match hash_type & 0x1f {
-        2 => {
-            signing.outputs.clear();
+    legacy_signing_hash(
+        tx.version,
+        tx.lock_time,
+        tx.inputs
+            .iter()
+            .map(|input| (input.previous_output, input.sequence)),
+        tx.outputs
+            .iter()
+            .map(|output| (output.value, output.script_pubkey.as_slice())),
+        input_index,
+        script_code,
+        hash_type,
+    )
+}
+
+// Encode only the signing preimage, sharing the mode rules between owned and
+// borrowed transactions. Original scriptSigs are deliberately never read.
+// Callers check the input and SINGLE output indices before reaching this path.
+fn legacy_signing_hash<'a>(
+    version: i32,
+    lock_time: u32,
+    inputs: impl ExactSizeIterator<Item = (OutPoint, u32)>,
+    outputs: impl ExactSizeIterator<Item = (u64, &'a [u8])>,
+    input_index: usize,
+    script_code: &[u8],
+    hash_type: u32,
+) -> Sighash {
+    let base_mode = hash_type & 0x1f;
+    let anyone_can_pay = hash_type & 0x80 != 0;
+    let (mut script_code, emitted_len) = clean_script_code(script_code);
+    // Core's CompactSize includes the unconsumed malformed suffix even though
+    // the bytes written stop at GetOp2's partially advanced cursor.
+    let declared_script_len = script_code.len();
+    script_code.truncate(emitted_len);
+    let mut preimage = Vec::new();
+    preimage.extend_from_slice(&version.to_le_bytes());
+    encode_compact_size(
+        if anyone_can_pay {
+            1
+        } else {
+            inputs.len() as u64
+        },
+        &mut preimage,
+    );
+    for (index, (outpoint, sequence)) in inputs.enumerate() {
+        if anyone_can_pay && index != input_index {
+            continue;
         }
-        3 => {
-            signing.outputs.truncate(input_index + 1);
-            for output in &mut signing.outputs[..input_index] {
-                *output = TxOut {
-                    value: u64::MAX,
-                    script_pubkey: Vec::new(),
-                };
-            }
+        preimage.extend_from_slice(outpoint.txid.as_wire_bytes());
+        preimage.extend_from_slice(&outpoint.vout.to_le_bytes());
+        let script = if index == input_index {
+            script_code.as_slice()
+        } else {
+            &[]
+        };
+        encode_compact_size(
+            if index == input_index {
+                declared_script_len as u64
+            } else {
+                0
+            },
+            &mut preimage,
+        );
+        preimage.extend_from_slice(script);
+        let sequence = if index != input_index && matches!(base_mode, 2 | 3) {
+            0
+        } else {
+            sequence
+        };
+        preimage.extend_from_slice(&sequence.to_le_bytes());
+        if anyone_can_pay {
+            break;
         }
-        _ => {}
     }
-    if matches!(hash_type & 0x1f, 2 | 3) {
-        for (index, input) in signing.inputs.iter_mut().enumerate() {
-            if index != input_index {
-                input.sequence = 0;
-            }
-        }
+    let output_count = match base_mode {
+        2 => 0,
+        3 => input_index + 1,
+        _ => outputs.len(),
+    };
+    encode_compact_size(output_count as u64, &mut preimage);
+    for (index, (value, script)) in outputs.take(output_count).enumerate() {
+        // SINGLE retains the original input index even with ANYONECANPAY.
+        let (value, script) = if base_mode == 3 && index < input_index {
+            (u64::MAX, &[][..])
+        } else {
+            (value, script)
+        };
+        preimage.extend_from_slice(&value.to_le_bytes());
+        encode_compact_size(script.len() as u64, &mut preimage);
+        preimage.extend_from_slice(script);
     }
-    if hash_type & 0x80 != 0 {
-        let input = signing.inputs.swap_remove(input_index);
-        signing.inputs.clear();
-        signing.inputs.push(input);
-    }
-    let mut preimage = signing.encode();
+    preimage.extend_from_slice(&lock_time.to_le_bytes());
     preimage.extend_from_slice(&hash_type.to_le_bytes());
     Sighash::from_wire_bytes(sha256d(&preimage))
+}
+
+fn check_signing_indices(
+    input_count: usize,
+    output_count: usize,
+    input_index: usize,
+    hash_type: SighashType,
+) -> Result<(), SighashError> {
+    if input_index >= input_count {
+        return Err(SighashError::InputIndex);
+    }
+    if hash_type.is_single() && input_index >= output_count {
+        return Err(SighashError::SingleWithoutOutput);
+    }
+    Ok(())
+}
+
+impl TxRef<'_> {
+    /// Calculate the legacy signing hash for one input using SHA256d.
+    ///
+    /// Available with `alloc`. Encodes the signing preimage directly from this
+    /// validated view, without an owned transaction or a transaction clone.
+    /// All original scriptSigs are ignored; [`Self::txid`] still hashes the full
+    /// original transaction. Only the six defined [`SighashType`] modes can be
+    /// requested. Missing inputs and SINGLE without a corresponding output are
+    /// errors rather than the historical uint256::ONE result.
+    ///
+    /// The caller supplies `script_code` after the last executed CODESEPARATOR
+    /// and any required legacy FindAndDelete(signature). Remaining separator
+    /// opcodes are removed without changing successfully decoded pushes. For
+    /// malformed pushes, Core's declared length includes the trailing bytes,
+    /// but serialization stops after the opcode and any complete length field;
+    /// no partial pushed data is emitted. This does not execute scripts or
+    /// verify signatures.
+    pub fn signature_hash(
+        &self,
+        input_index: usize,
+        script_code: &[u8],
+        hash_type: SighashType,
+    ) -> Result<Sighash, SighashError> {
+        check_signing_indices(
+            self.input_count(),
+            self.output_count(),
+            input_index,
+            hash_type,
+        )?;
+        Ok(legacy_signing_hash(
+            self.version(),
+            self.lock_time(),
+            self.inputs().map(|input| {
+                (
+                    OutPoint::new(input.previous_txid(), input.vout()),
+                    input.sequence(),
+                )
+            }),
+            self.outputs()
+                .map(|output| (output.value(), output.script_pubkey())),
+            input_index,
+            script_code,
+            hash_type.to_u32(),
+        ))
+    }
 }
 
 /// New signing refuses invalid input indices and SINGLE without an output.
@@ -142,12 +295,7 @@ pub fn legacy_sighash_for_signing(
     script_code: &[u8],
     hash_type: SighashType,
 ) -> Result<Sighash, SighashError> {
-    if input_index >= tx.inputs.len() {
-        return Err(SighashError::InputIndex);
-    }
-    if hash_type.is_single() && input_index >= tx.outputs.len() {
-        return Err(SighashError::SingleWithoutOutput);
-    }
+    check_signing_indices(tx.inputs.len(), tx.outputs.len(), input_index, hash_type)?;
     Ok(legacy_sighash(
         tx,
         input_index,
@@ -158,7 +306,35 @@ pub fn legacy_sighash_for_signing(
 
 #[cfg(test)]
 mod tests {
-    use super::remove_code_separators;
+    use super::{legacy_signing_hash, remove_code_separators};
+    use planchet_primitives::OutPoint;
+
+    #[test]
+    fn anyone_can_pay_stops_after_the_selected_input() {
+        for hash_type in [0x81, 0x82, 0x83, u32::MAX] {
+            for input_index in 0..3 {
+                // ExactSizeIterator::len() does not consume these inputs. Any
+                // traversal after the selected input would trip the assertion.
+                let inputs =
+                    [(OutPoint::NULL, 123); 3]
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, input)| {
+                            assert!(index <= input_index, "read a trailing ANYONECANPAY input");
+                            input
+                        });
+                legacy_signing_hash(
+                    1,
+                    0,
+                    inputs,
+                    [(0, &[][..]); 3].into_iter(),
+                    input_index,
+                    &[0x51],
+                    hash_type,
+                );
+            }
+        }
+    }
 
     // Protect opcode boundaries, which a byte-filter implementation would lose.
     // Expected literals follow Script's direct/PUSHDATA1/2/4 wire encodings.

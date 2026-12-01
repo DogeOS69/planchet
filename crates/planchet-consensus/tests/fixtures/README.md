@@ -88,3 +88,38 @@ production uses a bounded streaming stack. Malformed-count, truncation,
 nonminimal CompactSize, witness flag, resource-limit, script-range, and mutation
 tests assert explicit contracts and fixed errors without copying production
 logic into mocks.
+
+## Legacy signing scriptCode regressions
+
+`malformed-sighash.tsv` contains sixteen literal scriptCode cases for the
+synthetic two-input transaction defined by `transaction()` in `tests/sighash.rs`.
+The rules were checked against Dogecoin Core v1.14.9
+[`CTransactionSignatureSerializer::SerializeScriptCode`](https://github.com/dogecoin/dogecoin/blob/v1.14.9/src/script/interpreter.cpp#L1072-L1091)
+and [`CScript::GetOp2`](https://github.com/dogecoin/dogecoin/blob/v1.14.9/src/script/script.h#L502-L549).
+The full cleaned and emitted byte columns were hand-derived from those cursor
+rules. Python `struct` serialized the transaction fields and `hashlib` computed
+SHA256d independently of Planchet. Digest columns are raw bytes (not reversed)
+for input 1 with typed mode `0x83` and historical raw mode `0xdeadbee3`.
+Both modes use SINGLE|ANYONECANPAY; the latter retains arbitrary high mode bits.
+
+Each preimage is version `feffffff`, input count `01`, outpoint `02` repeated
+32 times followed by vout `09000000`, CompactSize of the **full cleaned** byte
+count, the **emitted** bytes, sequence `c8010000`, output count `02`, blank output
+`ffffffffffffffff00`, output value `b168de3a00000000` with script `0151`,
+locktime `98badcfe`, and the four-byte little-endian hash type. The last case
+has declared length 253 (CompactSize `fdfd00`) but emits only `4dff7f`.
+
+Cases cover truncated direct pushes, missing and partial PUSHDATA1/2/4 length
+fields, complete length fields with truncated data, maximum PUSHDATA4 length,
+pushed separator bytes, preceding separator instructions, and valid suffixes.
+Core counts only successfully decoded separator instructions. On failure it
+consumes the opcode and any complete length field, but no partial length field
+or partial pushed data. Thus the declared count can exceed the emitted bytes.
+For example, `ab4c02ab` declares 3 bytes but emits `4c02`. Earlier expectations
+incorrectly emitted `4c02ab`; the regression now covers Core's actual behavior
+through both owned APIs and the borrowed typed API. Public byte cleaning still
+returns the full `4c02ab`, and the public instruction iterator is unchanged.
+
+The separate eight-row Dogecoin Core historical corpus in planchet-psbt has
+no typed mode words, so it remains a historical-path check. Existing independent
+six-mode payment vectors continue to cover typed modes and signed scriptSigs.

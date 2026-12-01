@@ -65,13 +65,17 @@ impl core::error::Error for SighashError {}
 /// index, caller-supplied scriptCode, six typed modes and SHA256d. External
 /// transaction types can implement this through a local newtype without
 /// serializing/reparsing or cloning scriptSigs, witnesses or output scripts.
+/// This API uses static dispatch.
 ///
 /// Implementors must expose the complete inputs and outputs in transaction
 /// order, with exact iterator lengths. Fields, order and counts must remain
-/// stable for the duration of a signing call. Iterators may be consumed only
-/// partially: ANYONECANPAY stops after the selected input, NONE reads no outputs,
-/// and SINGLE reads only through the corresponding output. No scriptSig or
-/// witness data is requested.
+/// stable for the duration of a signing call. Incorrect counts, order or fields
+/// are implementor logic errors; a computed digest then cannot be relied on.
+/// Input indices refer to the full original input vector before any
+/// ANYONECANPAY filtering; implementors must not prefilter inputs.
+/// Iterators may be consumed only partially: ANYONECANPAY stops after the
+/// selected input, NONE reads no outputs, and SINGLE reads only through the
+/// corresponding output. No scriptSig or witness data is requested.
 ///
 /// This signer-independent contract computes a digest only. The caller must
 /// precheck the transaction, prevouts, scriptCode and signing policy appropriate
@@ -393,28 +397,33 @@ mod tests {
     use planchet_primitives::OutPoint;
 
     #[test]
-    fn anyone_can_pay_stops_after_the_selected_input() {
-        for hash_type in [0x81, 0x82, 0x83, u32::MAX] {
+    fn signing_modes_stop_after_required_fields() {
+        for hash_type in [2, 3, 0x81, 0x82, 0x83, u32::MAX] {
             for input_index in 0..3 {
-                // ExactSizeIterator::len() does not consume these inputs. Any
-                // traversal after the selected input would trip the assertion.
+                // ExactSizeIterator::len() does not consume these iterators.
+                // Traversal beyond each mode's limits trips the assertions.
                 let inputs =
                     [(OutPoint::NULL, 123); 3]
                         .into_iter()
                         .enumerate()
                         .map(|(index, input)| {
-                            assert!(index <= input_index, "read a trailing ANYONECANPAY input");
+                            if hash_type & 0x80 != 0 {
+                                assert!(index <= input_index, "read a trailing ANYONECANPAY input");
+                            }
                             input
                         });
-                legacy_signing_hash(
-                    1,
-                    0,
-                    inputs,
-                    [(0, &[][..]); 3].into_iter(),
-                    input_index,
-                    &[0x51],
-                    hash_type,
-                );
+                let outputs = [(0, &[][..]); 3]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, output)| {
+                        match hash_type & 0x1f {
+                            2 => panic!("yielded a NONE output"),
+                            3 => assert!(index <= input_index, "read a trailing SINGLE output"),
+                            _ => {}
+                        }
+                        output
+                    });
+                legacy_signing_hash(1, 0, inputs, outputs, input_index, &[0x51], hash_type);
             }
         }
     }

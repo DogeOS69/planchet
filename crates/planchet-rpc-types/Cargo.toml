@@ -8,8 +8,10 @@ description = "Typed Dogecoin Core RPC values with exact decimal amounts"
 
 [features]
 default = []
+consensus = ["dep:planchet-consensus"]
 
 [dependencies]
+planchet-consensus = { path = "../planchet-consensus", default-features = false, optional = true }
 planchet-primitives = { path = "../planchet-primitives", default-features = false }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1", default-features = false, features = ["alloc", "raw_value"] }

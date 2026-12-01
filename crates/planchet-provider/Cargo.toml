@@ -13,7 +13,7 @@ http = ["planchet-transport/http"]
 [dependencies]
 planchet-primitives = { path = "../planchet-primitives", default-features = false }
 planchet-consensus = { path = "../planchet-consensus", default-features = false }
-planchet-rpc-types = { path = "../planchet-rpc-types" }
+planchet-rpc-types = { path = "../planchet-rpc-types", default-features = false, features = ["consensus"] }
 planchet-transport = { path = "../planchet-transport" }
 serde = { version = "1", default-features = false, features = ["derive", "alloc"] }
 serde_json = { version = "1", default-features = false, features = ["alloc", "raw_value"] }

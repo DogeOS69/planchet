@@ -65,12 +65,23 @@ pub fn historical_one() -> Sighash {
     Sighash::from_wire_bytes(bytes)
 }
 
-/// Remove OP_CODESEPARATOR instructions, not bytes inside pushes. As in Core,
-/// malformed trailing instructions are retained unchanged after parsing stops.
+/// Remove OP_CODESEPARATOR instructions, not bytes inside pushes.
+/// Malformed trailing instructions are retained unchanged after parsing stops.
+/// This byte-cleaning contract differs from Core's signing serialization, which
+/// declares this full length but emits only through GetOp2's failure cursor.
 /// The caller supplies scriptCode after the last *executed* separator and any
 /// legacy FindAndDelete(signature) operation required by its Script context.
 pub fn remove_code_separators(script: &[u8]) -> Vec<u8> {
-    use crate::script::{Instruction, Instructions, OP_CODESEPARATOR};
+    clean_script_code(script).0
+}
+
+// Return the full cleaned script and the length Core actually emits. Keeping
+// both lengths preserves the public cleaner's malformed-suffix contract while
+// sharing opcode-aware separator detection with the signing serializer.
+fn clean_script_code(script: &[u8]) -> (Vec<u8>, usize) {
+    use crate::script::{
+        Instruction, Instructions, OP_CODESEPARATOR, OP_PUSHDATA1, OP_PUSHDATA2, OP_PUSHDATA4,
+    };
     let mut result = Vec::with_capacity(script.len());
     let mut instructions = Instructions::new(script);
     loop {
@@ -79,13 +90,31 @@ pub fn remove_code_separators(script: &[u8]) -> Vec<u8> {
             Some(Ok(Instruction::Op(OP_CODESEPARATOR))) => {}
             Some(Ok(_)) => result.extend_from_slice(&script[start..instructions.position()]),
             Some(Err(_)) => {
+                // GetOp2 consumes the opcode, then the length field only if
+                // fully present, and no payload bytes on a truncated push.
+                // Instructions deliberately has a different public cursor
+                // contract on errors, so recover Core's cursor here instead.
+                let length_bytes = match script[start] {
+                    OP_PUSHDATA1 => 1,
+                    OP_PUSHDATA2 => 2,
+                    OP_PUSHDATA4 => 4,
+                    _ => 0, // Direct push: the opcode itself gives the length.
+                };
+                let header_len = 1 + if script.len() - start - 1 >= length_bytes {
+                    length_bytes
+                } else {
+                    0
+                };
+                let emitted_len = result.len() + header_len;
                 result.extend_from_slice(&script[start..]);
-                break;
+                return (result, emitted_len);
             }
-            None => break,
+            None => {
+                let emitted_len = result.len();
+                return (result, emitted_len);
+            }
         }
     }
-    result
 }
 
 /// Historical verification semantics, including arbitrary 32-bit hash types and
@@ -130,7 +159,11 @@ fn legacy_signing_hash<'a>(
 ) -> Sighash {
     let base_mode = hash_type & 0x1f;
     let anyone_can_pay = hash_type & 0x80 != 0;
-    let script_code = remove_code_separators(script_code);
+    let (mut script_code, emitted_len) = clean_script_code(script_code);
+    // Core's CompactSize includes the unconsumed malformed suffix even though
+    // the bytes written stop at GetOp2's partially advanced cursor.
+    let declared_script_len = script_code.len();
+    script_code.truncate(emitted_len);
     let mut preimage = Vec::new();
     preimage.extend_from_slice(&version.to_le_bytes());
     encode_compact_size(
@@ -152,7 +185,14 @@ fn legacy_signing_hash<'a>(
         } else {
             &[]
         };
-        encode_compact_size(script.len() as u64, &mut preimage);
+        encode_compact_size(
+            if index == input_index {
+                declared_script_len as u64
+            } else {
+                0
+            },
+            &mut preimage,
+        );
         preimage.extend_from_slice(script);
         let sequence = if index != input_index && matches!(base_mode, 2 | 3) {
             0
@@ -213,8 +253,11 @@ impl TxRef<'_> {
     ///
     /// The caller supplies `script_code` after the last executed CODESEPARATOR
     /// and any required legacy FindAndDelete(signature). Remaining separator
-    /// opcodes are removed without changing pushed bytes or malformed suffixes.
-    /// This does not execute scripts or verify signatures.
+    /// opcodes are removed without changing successfully decoded pushes. For
+    /// malformed pushes, Core's declared length includes the trailing bytes,
+    /// but serialization stops after the opcode and any complete length field;
+    /// no partial pushed data is emitted. This does not execute scripts or
+    /// verify signatures.
     pub fn signature_hash(
         &self,
         input_index: usize,

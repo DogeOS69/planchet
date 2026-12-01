@@ -74,8 +74,15 @@ fn inspect(raw_block: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
   original signed wire bytes. Missing input indices and SINGLE without the
   corresponding output are errors. Supply scriptCode after the last executed
   CODESEPARATOR and any required legacy FindAndDelete(signature); remaining
-  separator opcodes are removed while pushed bytes and malformed suffixes are
-  preserved. The owned `legacy_sighash_for_signing` shares the same encoder.
+  separator opcodes are removed while successfully decoded pushes are preserved.
+  For malformed pushes, the declared CompactSize is the full original script
+  length minus separators encountered before parsing fails. The emitted bytes
+  stop at Core's partially advanced GetOp2 cursor: the opcode and any fully
+  present length field are included, but no partial pushed data is written.
+  This corrects the earlier serialization of the entire malformed suffix.
+  The public `remove_code_separators` byte cleaner still retains that suffix;
+  its result alone is not the serialized signing script. The owned
+  `legacy_sighash_for_signing` shares the same encoder.
   Historical `legacy_sighash` retains arbitrary `u32` modes and uint256::ONE
   for missing inputs/SINGLE outputs. None of these APIs executes Script.
 - Input accessors: `bytes`, `previous_txid`, `vout`, `script_sig`,

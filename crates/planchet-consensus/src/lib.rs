@@ -2,7 +2,8 @@
 //!
 //! Borrowed decoding, iteration, transaction IDs and Merkle checks work without
 //! `std` or `alloc`. `alloc` (default) enables owned transactions and legacy
-//! signing, including `TxRef::signature_hash`; `std` implies `alloc`. Dependencies use
+//! signing through `sighash::SignableTransaction` and `TxRef::signature_hash`;
+//! `std` implies `alloc`. Dependencies use
 //! pure Rust implementations. All hashes use the application crypto provider,
 //! defaulting to portable software. `crypto-backend` forwards provider registration;
 //! `keccak` independently exposes primitives' optional Keccak-256 API.

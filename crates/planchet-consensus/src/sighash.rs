@@ -58,6 +58,77 @@ impl fmt::Display for SighashError {
 }
 impl core::error::Error for SighashError {}
 
+/// Borrowing legacy signing fields from an already-decoded transaction.
+///
+/// Available with `alloc`. Like Alloy consensus's `SignableTransaction`, this
+/// provides a default [`Self::signature_hash`], adapted to Dogecoin's input
+/// index, caller-supplied scriptCode, six typed modes and SHA256d. External
+/// transaction types can implement this through a local newtype without
+/// serializing/reparsing or cloning scriptSigs, witnesses or output scripts.
+/// This API uses static dispatch.
+///
+/// Implementors must expose the complete inputs and outputs in transaction
+/// order, with exact iterator lengths. Fields, order and counts must remain
+/// stable for the duration of a signing call. Incorrect counts, order or fields
+/// are implementor logic errors; a computed digest then cannot be relied on.
+/// Input indices refer to the full original input vector before any
+/// ANYONECANPAY filtering; implementors must not prefilter inputs.
+/// Iterators may be consumed only partially: ANYONECANPAY stops after the
+/// selected input, NONE reads no outputs, and SINGLE reads only through the
+/// corresponding output. No scriptSig or witness data is requested.
+///
+/// This signer-independent contract computes a digest only. The caller must
+/// precheck the transaction, prevouts, scriptCode and signing policy appropriate
+/// to its application; this trait does not authenticate prevouts, enforce payment
+/// policy, execute Script or verify signatures.
+pub trait SignableTransaction {
+    /// Signed transaction version used in the legacy signing preimage.
+    fn signing_version(&self) -> i32;
+
+    /// Transaction locktime used in the legacy signing preimage.
+    fn signing_lock_time(&self) -> u32;
+
+    /// All `(previous_output, sequence)` pairs in stable transaction order.
+    fn signing_inputs(&self) -> impl ExactSizeIterator<Item = (OutPoint, u32)>;
+
+    /// All `(value_wire_bits, script_pubkey)` pairs in stable transaction order.
+    /// Scripts borrow from the transaction; amounts retain their raw `u64` bits.
+    fn signing_outputs(&self) -> impl ExactSizeIterator<Item = (u64, &[u8])>;
+
+    /// Calculate one input's legacy signing hash using the shared Core encoder.
+    ///
+    /// Obtains each iterator once and checks its exact length before traversal.
+    /// Missing inputs return [`SighashError::InputIndex`] first; SINGLE without
+    /// a corresponding output returns [`SighashError::SingleWithoutOutput`],
+    /// rather than the historical uint256::ONE digest.
+    ///
+    /// Supply prechecked `script_code` after the last executed CODESEPARATOR and
+    /// any required legacy FindAndDelete(signature). Remaining separator opcodes
+    /// are removed while successfully decoded pushes are preserved. For malformed
+    /// pushes, Core's declared length includes the trailing bytes, but emitted
+    /// bytes stop after the opcode and any complete length field; no partial
+    /// pushed data is emitted. No Script or signing-policy validation is implied.
+    fn signature_hash(
+        &self,
+        input_index: usize,
+        script_code: &[u8],
+        hash_type: SighashType,
+    ) -> Result<Sighash, SighashError> {
+        let inputs = self.signing_inputs();
+        let outputs = self.signing_outputs();
+        check_signing_indices(inputs.len(), outputs.len(), input_index, hash_type)?;
+        Ok(legacy_signing_hash(
+            self.signing_version(),
+            self.signing_lock_time(),
+            inputs,
+            outputs,
+            input_index,
+            script_code,
+            hash_type.to_u32(),
+        ))
+    }
+}
+
 /// The historical uint256::ONE result, in digest order (never RPC-reversed).
 pub fn historical_one() -> Sighash {
     let mut bytes = [0; 32];
@@ -131,14 +202,10 @@ pub fn legacy_sighash(
         return historical_one();
     }
     legacy_signing_hash(
-        tx.version,
-        tx.lock_time,
-        tx.inputs
-            .iter()
-            .map(|input| (input.previous_output, input.sequence)),
-        tx.outputs
-            .iter()
-            .map(|output| (output.value, output.script_pubkey.as_slice())),
+        tx.signing_version(),
+        tx.signing_lock_time(),
+        tx.signing_inputs(),
+        tx.signing_outputs(),
         input_index,
         script_code,
         hash_type,
@@ -241,6 +308,52 @@ fn check_signing_indices(
     Ok(())
 }
 
+impl SignableTransaction for Transaction {
+    fn signing_version(&self) -> i32 {
+        self.version
+    }
+
+    fn signing_lock_time(&self) -> u32 {
+        self.lock_time
+    }
+
+    fn signing_inputs(&self) -> impl ExactSizeIterator<Item = (OutPoint, u32)> {
+        self.inputs
+            .iter()
+            .map(|input| (input.previous_output, input.sequence))
+    }
+
+    fn signing_outputs(&self) -> impl ExactSizeIterator<Item = (u64, &[u8])> {
+        self.outputs
+            .iter()
+            .map(|output| (output.value, output.script_pubkey.as_slice()))
+    }
+}
+
+impl SignableTransaction for TxRef<'_> {
+    fn signing_version(&self) -> i32 {
+        self.version()
+    }
+
+    fn signing_lock_time(&self) -> u32 {
+        self.lock_time()
+    }
+
+    fn signing_inputs(&self) -> impl ExactSizeIterator<Item = (OutPoint, u32)> {
+        self.inputs().map(|input| {
+            (
+                OutPoint::new(input.previous_txid(), input.vout()),
+                input.sequence(),
+            )
+        })
+    }
+
+    fn signing_outputs(&self) -> impl ExactSizeIterator<Item = (u64, &[u8])> {
+        self.outputs()
+            .map(|output| (output.value(), output.script_pubkey()))
+    }
+}
+
 impl TxRef<'_> {
     /// Calculate the legacy signing hash for one input using SHA256d.
     ///
@@ -264,27 +377,7 @@ impl TxRef<'_> {
         script_code: &[u8],
         hash_type: SighashType,
     ) -> Result<Sighash, SighashError> {
-        check_signing_indices(
-            self.input_count(),
-            self.output_count(),
-            input_index,
-            hash_type,
-        )?;
-        Ok(legacy_signing_hash(
-            self.version(),
-            self.lock_time(),
-            self.inputs().map(|input| {
-                (
-                    OutPoint::new(input.previous_txid(), input.vout()),
-                    input.sequence(),
-                )
-            }),
-            self.outputs()
-                .map(|output| (output.value(), output.script_pubkey())),
-            input_index,
-            script_code,
-            hash_type.to_u32(),
-        ))
+        SignableTransaction::signature_hash(self, input_index, script_code, hash_type)
     }
 }
 
@@ -295,13 +388,7 @@ pub fn legacy_sighash_for_signing(
     script_code: &[u8],
     hash_type: SighashType,
 ) -> Result<Sighash, SighashError> {
-    check_signing_indices(tx.inputs.len(), tx.outputs.len(), input_index, hash_type)?;
-    Ok(legacy_sighash(
-        tx,
-        input_index,
-        script_code,
-        hash_type.to_u32(),
-    ))
+    tx.signature_hash(input_index, script_code, hash_type)
 }
 
 #[cfg(test)]
@@ -310,28 +397,33 @@ mod tests {
     use planchet_primitives::OutPoint;
 
     #[test]
-    fn anyone_can_pay_stops_after_the_selected_input() {
-        for hash_type in [0x81, 0x82, 0x83, u32::MAX] {
+    fn signing_modes_stop_after_required_fields() {
+        for hash_type in [2, 3, 0x81, 0x82, 0x83, u32::MAX] {
             for input_index in 0..3 {
-                // ExactSizeIterator::len() does not consume these inputs. Any
-                // traversal after the selected input would trip the assertion.
+                // ExactSizeIterator::len() does not consume these iterators.
+                // Traversal beyond each mode's limits trips the assertions.
                 let inputs =
                     [(OutPoint::NULL, 123); 3]
                         .into_iter()
                         .enumerate()
                         .map(|(index, input)| {
-                            assert!(index <= input_index, "read a trailing ANYONECANPAY input");
+                            if hash_type & 0x80 != 0 {
+                                assert!(index <= input_index, "read a trailing ANYONECANPAY input");
+                            }
                             input
                         });
-                legacy_signing_hash(
-                    1,
-                    0,
-                    inputs,
-                    [(0, &[][..]); 3].into_iter(),
-                    input_index,
-                    &[0x51],
-                    hash_type,
-                );
+                let outputs = [(0, &[][..]); 3]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, output)| {
+                        match hash_type & 0x1f {
+                            2 => panic!("yielded a NONE output"),
+                            3 => assert!(index <= input_index, "read a trailing SINGLE output"),
+                            _ => {}
+                        }
+                        output
+                    });
+                legacy_signing_hash(1, 0, inputs, outputs, input_index, &[0x51], hash_type);
             }
         }
     }

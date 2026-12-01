@@ -91,6 +91,18 @@ logic into mocks.
 
 ## Legacy signing scriptCode regressions
 
+`signable-sighash.tsv` contains independent SHA256d expectations in digest order
+for both inputs and all six typed modes. The transaction has version -2,
+locktime 0xfedcba98, inputs (txid bytes 01 repeated 32 times, vout 7, sequence 123)
+and (02 repeated 32 times, vout 9, sequence 456), and outputs (123456789, empty
+script) and (987654321, script 51). Supplied scriptCode `ab01ab51ab` cleans to
+`01ab51`: the pushed `ab` is retained. Values were generated independently using
+Python `struct` and `hashlib`, without calling Planchet: replace input scripts,
+zero other sequences for NONE/SINGLE, select outputs (including SINGLE's null
+prefix), select the ANYONECANPAY input, serialize with little-endian fields and
+canonical CompactSize, append the full four-byte mode, then double SHA-256.
+Both native paths and a third-party newtype check these literals.
+
 `malformed-sighash.tsv` contains sixteen literal scriptCode cases for the
 synthetic two-input transaction defined by `transaction()` in `tests/sighash.rs`.
 The rules were checked against Dogecoin Core v1.14.9

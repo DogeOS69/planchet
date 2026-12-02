@@ -86,38 +86,64 @@ impl BlockTransaction {
         let Some(hex) = &self.hex else {
             return Ok(None);
         };
-        if hex.len() % 2 != 0 {
-            return Err(TransactionBytesError::InvalidHex);
-        }
-        if hex.len() / 2 > limits.max_tx_bytes {
-            return Err(TransactionBytesError::Decode(DecodeError::LimitExceeded {
-                resource: "transaction bytes",
-                limit: limits.max_tx_bytes,
-            }));
-        }
-        let bytes =
-            base16ct::mixed::decode_vec(hex).map_err(|_| TransactionBytesError::InvalidHex)?;
-        let ids =
-            TransactionIds::decode_canonical_exact(&bytes, limits).map_err(
-                |error| match error {
-                    CanonicalTransactionError::Decode(error) => {
-                        TransactionBytesError::Decode(error)
-                    }
-                    error => TransactionBytesError::NonCanonical(error),
-                },
-            )?;
-        if ids.txid != self.txid {
-            return Err(TransactionBytesError::TxidMismatch {
-                reported: self.txid,
-                computed: ids.txid,
-            });
-        }
-        if ids.wtxid != self.hash {
-            return Err(TransactionBytesError::WtxidMismatch {
-                reported: self.hash,
-                computed: ids.wtxid,
-            });
-        }
-        Ok(Some(bytes))
+        verified_bytes(hex, self.txid, Some(self.hash), limits).map(Some)
     }
+}
+
+impl crate::wallet::WalletTransaction {
+    /// Validate Core's returned canonical serialization against `txid`.
+    ///
+    /// Available with `consensus`. Uses the same strict hex, canonical wire and
+    /// resource checks as [`BlockTransaction::verified_bytes`]. `gettransaction`
+    /// does not report a witness hash, so only the non-witness txid is compared.
+    /// Returns the exact reported bytes without normalization, including when
+    /// Core's RPCSerializationFlags stripped witness (`-rpcserialversion=0`).
+    /// This establishes wire identity, not complete original witness data,
+    /// signatures, wallet metadata or active-chain inclusion.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TransactionBytesError`] for malformed hex, wire/budget failure,
+    /// noncanonical encoding or a txid mismatch.
+    pub fn verified_bytes(&self, limits: DecodeLimits) -> Result<Vec<u8>, TransactionBytesError> {
+        verified_bytes(&self.hex, self.txid, None, limits)
+    }
+}
+
+fn verified_bytes(
+    hex: &str,
+    txid: Txid,
+    wtxid: Option<Wtxid>,
+    limits: DecodeLimits,
+) -> Result<Vec<u8>, TransactionBytesError> {
+    if hex.len() % 2 != 0 {
+        return Err(TransactionBytesError::InvalidHex);
+    }
+    if hex.len() / 2 > limits.max_tx_bytes {
+        return Err(TransactionBytesError::Decode(DecodeError::LimitExceeded {
+            resource: "transaction bytes",
+            limit: limits.max_tx_bytes,
+        }));
+    }
+    let bytes = base16ct::mixed::decode_vec(hex).map_err(|_| TransactionBytesError::InvalidHex)?;
+    let ids =
+        TransactionIds::decode_canonical_exact(&bytes, limits).map_err(|error| match error {
+            CanonicalTransactionError::Decode(error) => TransactionBytesError::Decode(error),
+            error => TransactionBytesError::NonCanonical(error),
+        })?;
+    if ids.txid != txid {
+        return Err(TransactionBytesError::TxidMismatch {
+            reported: txid,
+            computed: ids.txid,
+        });
+    }
+    if let Some(wtxid) = wtxid
+        && ids.wtxid != wtxid
+    {
+        return Err(TransactionBytesError::WtxidMismatch {
+            reported: wtxid,
+            computed: ids.wtxid,
+        });
+    }
+    Ok(bytes)
 }

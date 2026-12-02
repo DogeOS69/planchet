@@ -40,6 +40,11 @@ pub enum Error {
         method: String,
         reason: &'static str,
     },
+    /// A read returned malformed, noncanonical or identity-inconsistent wire bytes.
+    InvalidTransactionBytes {
+        method: String,
+        cause: types::TransactionBytesError,
+    },
     RequestIdExhausted,
     /// The configured getblock mode cannot express the requested verbosity; no RPC was sent.
     UnsupportedBlockVerbosity {
@@ -117,6 +122,7 @@ impl fmt::Display for Error {
                 write!(f, "{method}: Core RPC work queue is full (HTTP {status})")
             }
             Self::InvalidResponse { method, reason } => write!(f, "{method}: {reason}"),
+            Self::InvalidTransactionBytes { method, cause } => write!(f, "{method}: {cause}"),
             Self::RequestIdExhausted => f.write_str("RPC request IDs exhausted"),
             Self::UnsupportedBlockVerbosity { verbosity, mode } => {
                 let mode = match mode {
@@ -165,6 +171,7 @@ impl std::error::Error for Error {
         match self {
             Self::Transport(e) => Some(e),
             Self::InvalidTransactionEncoding { cause } => Some(cause),
+            Self::InvalidTransactionBytes { cause, .. } => Some(cause),
             Self::SubmissionUnknown { cause, .. } => Some(cause),
             _ => None,
         }

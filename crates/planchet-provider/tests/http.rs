@@ -1986,3 +1986,72 @@ async fn configured_route_overrides_redirect_and_retry_policies() {
         );
     }
 }
+
+#[tokio::test]
+async fn wallet_transaction_uses_configured_http_client_once() {
+    #[derive(serde::Deserialize)]
+    struct Envelope<'a> {
+        #[serde(borrow)]
+        result: &'a serde_json::value::RawValue,
+    }
+    let capture =
+        include_str!("../../planchet-rpc-types/tests/fixtures/wallet-read-native-watch-only.json");
+    let result = serde_json::from_str::<Envelope<'_>>(capture)
+        .unwrap()
+        .result
+        .get();
+    let value: serde_json::Value = serde_json::from_str(result).unwrap();
+    let txid = "752377a12ce09f9e1fc80d6d130c0fb7ca861998dd454997a2886c1471e3e0a3";
+    let server = Server::start(vec![Step::result(
+        "gettransaction",
+        json!([txid, true]),
+        result,
+    )]);
+    let tx = Provider::from_client(Client::with_config(
+        transport(&server),
+        ClientConfig {
+            max_response_bytes: 4096,
+        },
+    ))
+    .get_wallet_transaction(txid.parse().unwrap(), true)
+    .await
+    .unwrap();
+    assert_eq!(tx.blockhash.unwrap().to_string(), value["blockhash"]);
+    assert_eq!(tx.txid.to_string(), txid);
+    assert_eq!(tx.hex, value["hex"]);
+    assert_eq!(tx.amount.source_text(), "3.00000000");
+    assert_eq!(tx.details[0].amount.source_text(), "3.00000000");
+    assert_eq!(server.finish().len(), 1);
+}
+
+#[tokio::test]
+async fn wallet_transaction_keeps_raw_rpc_error_even_on_gateway_http_status() {
+    for status in [500, 503] {
+        let server = Server::start(vec![Step::body(
+            "gettransaction",
+            json!([TXID, false]),
+            status,
+            r#"{"id":$ID,"result":null,"error":{"code":-5,"message":"Invalid or non-wallet transaction id","data":{"native":"retained"}}}"#,
+        )]);
+        match Provider::new(transport(&server))
+            .get_wallet_transaction(TXID.parse().unwrap(), false)
+            .await
+            .unwrap_err()
+        {
+            Error::Rpc {
+                method,
+                code: -5,
+                message,
+                data,
+                status: actual,
+            } => {
+                assert_eq!(method, "gettransaction");
+                assert_eq!(actual, status);
+                assert_eq!(message, "Invalid or non-wallet transaction id");
+                assert_eq!(data.unwrap().get(), r#"{"native":"retained"}"#);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(server.finish().len(), 1);
+    }
+}

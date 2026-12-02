@@ -1,4 +1,4 @@
-//! Watch-only Dogecoin Core wallet RPC contracts; no private keys or signing.
+//! Dogecoin Core wallet RPC contracts; no private keys or signing.
 use super::*;
 use core::str::FromStr;
 use planchet_primitives::OutPoint;
@@ -162,7 +162,45 @@ pub struct ImportResult {
     pub warnings: Vec<String>,
 }
 
-/// `listtransactions`/`listsinceblock` entry. Legacy accounting `move` entries
+/// Native `gettransaction` result for a transaction in the selected wallet.
+///
+/// Confirmations are signed: negative values report conflicts. Block fields may
+/// be absent, including for unconfirmed or conflicted transactions. These are
+/// node observations, not independently verified active-chain membership.
+/// `include_watchonly` affects balance calculation and `details`, not discovery.
+#[derive(Clone, Debug, Deserialize)]
+pub struct WalletTransaction {
+    #[serde(with = "hash")]
+    pub txid: Txid,
+    pub amount: RpcSignedAmount,
+    pub fee: Option<RpcSignedAmount>,
+    pub confirmations: i64,
+    #[serde(default, deserialize_with = "super::optional_hash::deserialize")]
+    pub blockhash: Option<BlockHash>,
+    pub blockindex: Option<u32>,
+    pub blocktime: Option<u64>,
+    pub time: u64,
+    pub timereceived: u64,
+    pub trusted: Option<bool>,
+    pub generated: Option<bool>,
+    #[serde(deserialize_with = "super::txids::deserialize")]
+    pub walletconflicts: Vec<Txid>,
+    #[serde(rename = "bip125-replaceable")]
+    pub bip125_replaceable: Option<String>,
+    pub comment: Option<String>,
+    pub to: Option<String>,
+    /// Core's per-output entries, without the listing's transaction metadata.
+    pub details: Vec<WalletTransactionEntry>,
+    /// Core-supplied transaction serialization, subject to RPCSerializationFlags:
+    /// `-rpcserialversion=0` may strip witness data. This is the returned hex,
+    /// not a guarantee of the complete original broadcast serialization.
+    /// Deserialization alone does not validate it; with `consensus`, use
+    /// `verified_bytes`. The provider's wallet transaction read validates it.
+    pub hex: String,
+}
+
+/// `listtransactions`/`listsinceblock` entry, also used by `gettransaction.details`.
+/// Legacy accounting `move` entries
 /// have no transaction ID or chain confirmation data. Conflicts may be negative.
 #[derive(Clone, Debug, Deserialize)]
 pub struct WalletTransactionEntry {

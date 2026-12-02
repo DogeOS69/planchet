@@ -1,8 +1,9 @@
-//! Typed watch-only wallet RPC. Every mutation sends exactly one request, with
+//! Typed wallet RPC. Every mutation sends exactly one request, with
 //! no retry, fallback import, rescan polling, or assumption of rollback on error.
 //! A timeout may occur after a mutation took effect; the caller must reconcile.
 use crate::{Error, Provider, types::wallet::*};
-use planchet_primitives::BlockHash;
+use planchet_consensus::DecodeLimits;
+use planchet_primitives::{BlockHash, Txid};
 use planchet_transport::Transport;
 
 /// Core's indexer needs all positive UTXOs, including dust. This separate budget
@@ -39,6 +40,54 @@ pub struct UnspentSnapshot {
 }
 
 impl<T: Transport> Provider<T> {
+    /// Read one in-wallet transaction using native `gettransaction(txid, bool)`.
+    ///
+    /// Sends exactly one request with the client's ordinary response budget.
+    /// No txindex, raw-transaction fallback, chain lookup, scan or retry is used.
+    /// `include_watchonly` controls Core's balance calculation and details.
+    /// Unconfirmed/conflicted observations retain signed confirmations and
+    /// optional block fields; a reported block hash is not a chain proof.
+    ///
+    /// Checks the requested ID and the canonical returned serialization's
+    /// txid, with wire budgets bounded by the response's hex length. This verifies
+    /// identity only, not signatures, wallet amounts, inclusion or active chain.
+    /// Core applies RPCSerializationFlags; `-rpcserialversion=0` may strip witness.
+    /// RPC errors (including Core's -5 for non-wallet IDs) are returned unchanged,
+    /// never converted to absence. Invalid returned wire bytes retain the precise
+    /// [`types::TransactionBytesError`](crate::types::TransactionBytesError) in
+    /// [`Error::InvalidTransactionBytes`]. A different reported ID or malformed
+    /// response shape returns [`Error::InvalidResponse`].
+    pub async fn get_wallet_transaction(
+        &self,
+        txid: Txid,
+        include_watchonly: bool,
+    ) -> Result<WalletTransaction, Error> {
+        let response: WalletTransaction = self
+            .client()
+            .call("gettransaction", (txid.to_string(), include_watchonly))
+            .await?;
+        if response.txid != txid {
+            return Err(invalid("gettransaction", "different transaction ID"));
+        }
+        let len = response.hex.len() / 2;
+        response
+            .verified_bytes(DecodeLimits {
+                max_tx_bytes: len,
+                max_inputs: len,
+                max_outputs: len,
+                max_script_bytes: len,
+                max_witness_items: len,
+                max_witness_item_bytes: len,
+                max_witness_bytes: len,
+                ..DecodeLimits::default()
+            })
+            .map_err(|cause| Error::InvalidTransactionBytes {
+                method: "gettransaction".into(),
+                cause,
+            })?;
+        Ok(response)
+    }
+
     pub async fn validate_address(&self, address: &str) -> Result<AddressInfo, Error> {
         self.client().call("validateaddress", [address]).await
     }

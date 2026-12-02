@@ -102,9 +102,54 @@ parsed directly, without an intermediate floating-point JSON value.
   `Client::call` retains method, status, code, message and data for either pairing.
   Ambiguous transport/response failures retain the canonical txid without a
   retry. Reconciliation and any later resubmission belong to the caller.
-- Basic watch-wallet operations are isolated in `wallet.rs`, including complete
+- Basic wallet operations are isolated in `wallet.rs`, including complete
   capped `listunspent` and ordered per-request `importmulti` results. They mutate
   only when explicitly called. Wallet tests and DTOs are maintained separately.
+
+### Native wallet transaction read
+
+`get_wallet_transaction(txid, include_watchonly).await` returns
+`types::wallet::WalletTransaction` via exactly one native
+`gettransaction(txid, include_watchonly)` call on the configured Client/Transport.
+Following [Alloy's transaction lookup](https://docs.rs/alloy-provider/2.6.1/alloy_provider/trait.Provider.html#method.get_transaction_by_hash)
+and [separate RPC namespaces](https://alloy.rs/rpc-providers/rpc-namespaces/),
+it uses a typed response in `planchet-rpc-types` and the existing separate
+`planchet-provider::wallet` implementation. It needs no new feature; injected
+transports work without `http`, and the DTO needs no `consensus` feature.
+
+The contract follows [Core 1.14.9's wallet RPC](https://github.com/dogecoin/dogecoin/blob/v1.14.9/src/wallet/rpcwallet.cpp#L2024-L2028):
+`include_watchonly` controls balance calculations and `details`; both owned and
+watch-only wallet transactions can report a native `blockhash` without txindex.
+The response preserves signed confirmations (including negative conflicts),
+optional block hash/index/time, conflict txids, exact signed amount/fee, per-output
+wallet details and the node's returned `hex`. Core serializes it using
+`RPCSerializationFlags`: `-rpcserialversion=0` may strip witness data, so the hex
+is not guaranteed to be the complete original broadcast serialization. Missing
+block fields remain missing; no creation height is inferred from confirmations.
+Raw Core errors, including `-5` for an invalid/non-wallet transaction ID, retain their code,
+message, data and HTTP status rather than becoming `None`.
+
+The provider checks the requested txid and exact canonical returned wire bytes
+against that txid, reusing the consensus decoder. There is no witness-hash field
+in this RPC. The ordinary configurable Client response budget (64 MiB by default)
+bounds the result; wire byte/count budgets derive from the returned hex length,
+without another RPC or a new application-default transaction size limit.
+Direct DTO deserialization retains unverified data; its `verified_bytes(limits)`
+helper is available with `consensus` for explicit offline checks. The transaction
+validation module is feature gated, so the DTO remains usable without consensus.
+The wire identity scanner streams input/output counts without allocating a Vec
+from those counts; the decoded hex buffer is bounded by the response evidence.
+The returned DTO remains the native observation, matching the other provider
+reads. Malformed hex, wire decoding/budget errors, noncanonical bytes and computed
+txid mismatches retain their distinct `TransactionBytesError` as the source of
+`Error::InvalidTransactionBytes { method, cause }`. A root txid different from the
+requested ID remains `InvalidResponse`, before checking its bytes.
+
+This read makes no raw-transaction fallback, chain query, scan or retry. It
+verifies wire identity, not signatures, wallet amounts or active-chain inclusion.
+A reported block hash is a node observation; the caller owns any canonical-chain
+check, reconciliation or historical scan policy. No wallet discovery completeness
+or chain proof is implied.
 
 The block reader follows Alloy's single-entry request builder and transaction
 representation patterns: [Provider::get_block](https://docs.rs/alloy-provider/2.6.1/alloy_provider/trait.Provider.html#method.get_block),

@@ -91,13 +91,15 @@ impl BlockTransaction {
 }
 
 impl crate::wallet::WalletTransaction {
-    /// Validate Core's retained canonical signed serialization against `txid`.
+    /// Validate Core's returned canonical serialization against `txid`.
     ///
     /// Available with `consensus`. Uses the same strict hex, canonical wire and
     /// resource checks as [`BlockTransaction::verified_bytes`]. `gettransaction`
     /// does not report a witness hash, so only the non-witness txid is compared.
-    /// Returns the original bytes without normalization. This establishes wire
-    /// identity, not signatures, wallet metadata or active-chain inclusion.
+    /// Returns the exact reported bytes without normalization, including when
+    /// Core's RPCSerializationFlags stripped witness (`-rpcserialversion=0`).
+    /// This establishes wire identity, not complete original witness data,
+    /// signatures, wallet metadata or active-chain inclusion.
     ///
     /// # Errors
     ///

@@ -1,14 +1,23 @@
 use planchet_rpc_types::wallet::WalletTransaction;
 
 fn observation() -> WalletTransaction {
-    serde_json::from_str(include_str!("fixtures/wallet-transaction.json")).unwrap()
+    #[derive(serde::Deserialize)]
+    struct Envelope {
+        result: WalletTransaction,
+    }
+    serde_json::from_str::<Envelope>(include_str!("fixtures/wallet-read-native-owned.json"))
+        .unwrap()
+        .result
 }
 
 #[test]
 fn native_wallet_transaction_dto_needs_no_consensus_feature() {
     let tx = observation();
-    assert_eq!(tx.amount.koinu(), 1);
-    assert_eq!(tx.confirmations, 3);
+    assert_eq!(tx.amount.koinu(), 200_000_000);
+    assert_eq!(tx.amount.source_text(), "2.00000000");
+    assert_eq!(serde_json::to_string(&tx.amount).unwrap(), "2.00000000");
+    assert_eq!(tx.details[0].amount.source_text(), "2.00000000");
+    assert_eq!(tx.confirmations, 1);
     assert_eq!(tx.blockindex, Some(1));
     assert!(tx.walletconflicts.is_empty());
     assert_eq!(tx.bip125_replaceable.as_deref(), Some("no"));
@@ -41,7 +50,7 @@ fn wallet_bytes_reuse_strict_canonical_decoder_and_explicit_budgets() {
     );
     assert!(matches!(
         tx.verified_bytes(DecodeLimits {
-            max_inputs: 1,
+            max_inputs: 0,
             ..limits
         }),
         Err(TransactionBytesError::Decode(

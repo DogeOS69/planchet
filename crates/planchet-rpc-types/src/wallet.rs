@@ -191,7 +191,9 @@ pub struct WalletTransaction {
     pub to: Option<String>,
     /// Core's per-output entries, without the listing's transaction metadata.
     pub details: Vec<WalletTransactionEntry>,
-    /// Core-supplied signed serialization, not reconstructed from wallet entries.
+    /// Core-supplied transaction serialization, subject to RPCSerializationFlags:
+    /// `-rpcserialversion=0` may strip witness data. This is the returned hex,
+    /// not a guarantee of the complete original broadcast serialization.
     /// Deserialization alone does not validate it; with `consensus`, use
     /// `verified_bytes`. The provider's wallet transaction read validates it.
     pub hex: String,

@@ -48,12 +48,15 @@ impl<T: Transport> Provider<T> {
     /// Unconfirmed/conflicted observations retain signed confirmations and
     /// optional block fields; a reported block hash is not a chain proof.
     ///
-    /// Checks the requested ID and the canonical returned signed serialization's
+    /// Checks the requested ID and the canonical returned serialization's
     /// txid, with wire budgets bounded by the response's hex length. This verifies
     /// identity only, not signatures, wallet amounts, inclusion or active chain.
+    /// Core applies RPCSerializationFlags; `-rpcserialversion=0` may strip witness.
     /// RPC errors (including Core's -5 for non-wallet IDs) are returned unchanged,
-    /// never converted to absence. Malformed or inconsistent data returns
-    /// [`Error::InvalidResponse`].
+    /// never converted to absence. Invalid returned wire bytes retain the precise
+    /// [`types::TransactionBytesError`](crate::types::TransactionBytesError) in
+    /// [`Error::InvalidTransactionBytes`]. A different reported ID or malformed
+    /// response shape returns [`Error::InvalidResponse`].
     pub async fn get_wallet_transaction(
         &self,
         txid: Txid,
@@ -78,7 +81,10 @@ impl<T: Transport> Provider<T> {
                 max_witness_bytes: len,
                 ..DecodeLimits::default()
             })
-            .map_err(|_| invalid("gettransaction", "invalid transaction bytes or txid"))?;
+            .map_err(|cause| Error::InvalidTransactionBytes {
+                method: "gettransaction".into(),
+                cause,
+            })?;
         Ok(response)
     }
 

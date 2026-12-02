@@ -1989,9 +1989,19 @@ async fn configured_route_overrides_redirect_and_retry_policies() {
 
 #[tokio::test]
 async fn wallet_transaction_uses_configured_http_client_once() {
-    let result = include_str!("../../planchet-rpc-types/tests/fixtures/wallet-transaction.json");
+    #[derive(serde::Deserialize)]
+    struct Envelope<'a> {
+        #[serde(borrow)]
+        result: &'a serde_json::value::RawValue,
+    }
+    let capture =
+        include_str!("../../planchet-rpc-types/tests/fixtures/wallet-read-native-watch-only.json");
+    let result = serde_json::from_str::<Envelope<'_>>(capture)
+        .unwrap()
+        .result
+        .get();
     let value: serde_json::Value = serde_json::from_str(result).unwrap();
-    let txid = value["txid"].as_str().unwrap();
+    let txid = "752377a12ce09f9e1fc80d6d130c0fb7ca861998dd454997a2886c1471e3e0a3";
     let server = Server::start(vec![Step::result(
         "gettransaction",
         json!([txid, true]),
@@ -2009,6 +2019,8 @@ async fn wallet_transaction_uses_configured_http_client_once() {
     assert_eq!(tx.blockhash.unwrap().to_string(), value["blockhash"]);
     assert_eq!(tx.txid.to_string(), txid);
     assert_eq!(tx.hex, value["hex"]);
+    assert_eq!(tx.amount.source_text(), "3.00000000");
+    assert_eq!(tx.details[0].amount.source_text(), "3.00000000");
     assert_eq!(server.finish().len(), 1);
 }
 

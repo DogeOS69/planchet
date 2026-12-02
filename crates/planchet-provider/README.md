@@ -135,6 +135,35 @@ Best-tip bracketing is an observation, not an atomic node snapshot. It cannot
 exclude a tip changing away and back, or a mempool change within a stable tip.
 Applications retain their own reconciliation/finality and database policies.
 
+## Transaction location
+
+`get_transaction_status(txid)` returns the provider-derived `TransactionStatus`:
+`Confirmed { block_hash, confirmations }`, `Stale { block_hash }`, `Mempool`, or
+`NotObserved`. Like Alloy's
+[transaction lookup](https://docs.rs/alloy-provider/2.6.1/alloy_provider/trait.Provider.html#method.get_transaction_by_hash)
+and [receipt lookup](https://docs.rs/alloy-provider/2.6.1/alloy_provider/trait.Provider.html#method.get_transaction_receipt),
+it observes a transaction by hash; Dogecoin location has no EVM execution receipt.
+
+The method reuses the txid-checked `get_transaction_by_hash`. Positive
+confirmations plus a block hash short-circuit in one `getrawtransaction(txid,
+true)` RPC. With a block hash and absent/nonpositive count, a hash-checked
+`getblockheader(hash, true)` returns confirmed for a positive count, stale for
+-1, or `InvalidResponse` for zero/less than -1. Nonzero transaction confirmations
+without a block hash are contradictory and fail before any other call.
+
+With no block and absent/zero count, or Core RPC -5 from the transaction lookup,
+one `getmempoolentry(txid)` probe returns `Mempool` on success and `NotObserved`
+only on Core RPC -5. A known stale block does not trigger a mempool probe.
+Header-not-found, other RPC codes (including -8), HTTP/transport/parse failures,
+and wrong identities propagate as errors, never as absence.
+
+This is a single-node observation across RPCs, not an atomic snapshot or a
+finality guarantee. Historical lookups require suitable node indexing (normally
+`-txindex`) and available transaction data. Pruning, eviction and reorg races can
+change or hide results; `NotObserved` is not proof of absence. There is no watch,
+automatic retry, rebroadcast, or application-specific reconciliation decision.
+Node-independent HTTP tests reuse the recorded Core 1.14.9 coinbase/payment fixture.
+
 ## Limits and errors
 
 Default response limit is 64 MiB. `Client::call_with_response_limit(method,

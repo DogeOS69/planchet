@@ -347,6 +347,70 @@ impl<T: Transport> Provider<T> {
         }
         Ok(response)
     }
+    /// Observe a transaction's location through this node, without watching or retrying.
+    ///
+    /// Complements Alloy's
+    /// [transaction lookup](https://docs.rs/alloy-provider/2.6.1/alloy_provider/trait.Provider.html#method.get_transaction_by_hash)
+    /// and [receipt lookup](https://docs.rs/alloy-provider/2.6.1/alloy_provider/trait.Provider.html#method.get_transaction_receipt),
+    /// adapted to Dogecoin transaction location rather than EVM execution receipts.
+    /// Reuses [`Self::get_transaction_by_hash`] and its txid check. A positive
+    /// confirmation count with a block hash returns in one RPC. Otherwise a
+    /// reported block hash is checked with [`Self::get_header_by_hash`]: positive
+    /// header confirmations mean confirmed, -1 means stale, and zero or less
+    /// than -1 is an invalid response. A nonzero transaction count without a
+    /// block hash is also invalid.
+    ///
+    /// Without a reported block (or on Core RPC -5 from the transaction lookup),
+    /// one [`Self::mempool_entry`] call distinguishes mempool presence from
+    /// [`TransactionStatus::NotObserved`]. Only Core RPC -5 from that probe means
+    /// not observed. Header errors, other RPC errors, transport/HTTP failures,
+    /// malformed responses and identity mismatches propagate unchanged.
+    ///
+    /// These are single-node observations across non-atomic RPCs. Historical
+    /// lookups require suitable node indexing/data availability; pruning and
+    /// races can hide transactions or change their location between calls.
+    /// Not observed does not prove absence, and confirmed is not a finality
+    /// guarantee. There are no extra tip reads or application policy decisions.
+    pub async fn get_transaction_status(&self, txid: Txid) -> Result<TransactionStatus, Error> {
+        match self.get_transaction_by_hash(txid).await {
+            Ok(transaction) => match (transaction.blockhash, transaction.confirmations) {
+                (Some(block_hash), Some(confirmations)) if confirmations > 0 => {
+                    return Ok(TransactionStatus::Confirmed {
+                        block_hash,
+                        confirmations: confirmations as u64,
+                    });
+                }
+                (Some(block_hash), _) => {
+                    let header = self.get_header_by_hash(block_hash).await?;
+                    return match header.confirmations {
+                        confirmations if confirmations > 0 => Ok(TransactionStatus::Confirmed {
+                            block_hash,
+                            confirmations: confirmations as u64,
+                        }),
+                        -1 => Ok(TransactionStatus::Stale { block_hash }),
+                        _ => Err(Error::InvalidResponse {
+                            method: "getblockheader".into(),
+                            reason: "header confirmations must be positive or -1",
+                        }),
+                    };
+                }
+                (None, Some(confirmations)) if confirmations != 0 => {
+                    return Err(Error::InvalidResponse {
+                        method: "getrawtransaction".into(),
+                        reason: "nonzero confirmations require a block hash",
+                    });
+                }
+                (None, _) => {}
+            },
+            Err(Error::Rpc { code: -5, .. }) => {}
+            Err(error) => return Err(error),
+        }
+        match self.mempool_entry(txid).await {
+            Ok(_) => Ok(TransactionStatus::Mempool),
+            Err(Error::Rpc { code: -5, .. }) => Ok(TransactionStatus::NotObserved),
+            Err(error) => Err(error),
+        }
+    }
     pub async fn transaction_info(&self, txid: Txid) -> Result<types::TransactionInfo, Error> {
         let info: types::TransactionInfo = self
             .client
@@ -577,6 +641,24 @@ fn encode_hex(bytes: &[u8]) -> String {
         text.push(HEX[(b & 15) as usize] as char);
     }
     text
+}
+
+/// Derived transaction location observed by one node. See
+/// [`Provider::get_transaction_status`] for RPC, indexing and race limitations.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransactionStatus {
+    /// Reported active-chain inclusion at the time of observation, not finality.
+    Confirmed {
+        block_hash: BlockHash,
+        confirmations: u64,
+    },
+    /// The reported block's checked header has confirmations of -1.
+    Stale { block_hash: BlockHash },
+    /// A successful `getmempoolentry` observation.
+    Mempool,
+    /// No block was located and Core returned -5 from `getmempoolentry`.
+    /// This does not prove that the transaction never existed or cannot be mined.
+    NotObserved,
 }
 
 #[derive(Clone, Debug)]

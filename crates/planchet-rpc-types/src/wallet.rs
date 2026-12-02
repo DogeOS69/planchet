@@ -1,6 +1,7 @@
 //! Watch-only Dogecoin Core wallet RPC contracts; no private keys or signing.
 use super::*;
 use core::str::FromStr;
+use planchet_primitives::OutPoint;
 
 /// Signed wallet delta/fee, in exact integer koinu, retaining the JSON token.
 /// In contrast to an output amount, a wallet debit or fee may be negative.
@@ -67,6 +68,18 @@ pub struct Unspent {
     #[serde(default, rename = "redeemScript")]
     pub redeem_script: Option<String>,
 }
+
+impl Unspent {
+    /// Return the reported transaction ID and output index as a wire outpoint.
+    ///
+    /// Available without optional features. Copies the typed ID in wire byte
+    /// order without allocation or wallet policy checks. This does not verify
+    /// the observation's unspentness or chain inclusion.
+    pub const fn outpoint(&self) -> OutPoint {
+        OutPoint::new(self.txid, self.vout)
+    }
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct AddressInfo {
     pub isvalid: bool,

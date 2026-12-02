@@ -562,8 +562,10 @@ impl<T: Transport> Provider<T> {
     /// [`Error::InvalidTransactionEncoding`] before any RPC, without inventing a txid.
     /// A decodable input is sent once: success and [`Error::BroadcastTxidMismatch`]
     /// use the local canonical txid, as does [`Error::SubmissionUnknown`] when
-    /// delivery or acknowledgement is uncertain. Structured node rejections retain
-    /// their code, message, data and HTTP status as [`Error::Rpc`].
+    /// delivery or acknowledgement is uncertain. An ID-matched [`Error::Rpc`]
+    /// is returned directly on HTTP 2xx or Core's status for its code (400 for
+    /// -32600, 404 for -32601, 500 otherwise). Any other pairing preserves the
+    /// original RPC error as the cause of [`Error::SubmissionUnknown`].
     pub async fn broadcast(&self, signed_bytes: &[u8]) -> Result<Txid, Error> {
         let len = signed_bytes.len();
         let limits = DecodeLimits {
@@ -591,7 +593,11 @@ impl<T: Transport> Provider<T> {
                 expected: txid,
                 actual: actual.0,
             }),
-            Err(error @ Error::Rpc { .. }) => Err(error),
+            Err(error @ Error::Rpc { status, code, .. })
+                if is_broadcast_rejection(status, code) =>
+            {
+                Err(error)
+            }
             Err(error) => Err(Error::SubmissionUnknown {
                 txid,
                 cause: Box::new(error),
@@ -663,6 +669,16 @@ impl<'a, T: Transport> IntoFuture for GetBlock<'a, T> {
             Ok(block)
         })
     }
+}
+
+fn is_broadcast_rejection(status: u16, code: i64) -> bool {
+    // Dogecoin Core 1.14.9, httprpc.cpp: JSONErrorReply.
+    let core_status = match code {
+        -32600 => 400,
+        -32601 => 404,
+        _ => 500,
+    };
+    (200..300).contains(&status) || status == core_status
 }
 
 // Client has already validated the envelope and request ID. Only this classifier

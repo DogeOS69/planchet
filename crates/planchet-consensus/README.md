@@ -39,6 +39,28 @@ retain block/transaction order, and implement `ExactSizeIterator` and
 
 ## Borrowed API
 
+`TransactionIds::decode_exact(bytes, limits) -> Result<TransactionIds, DecodeError>`
+is an opt-in signed wire identity API, available without `std` or `alloc`.
+Like Alloy's
+[`Decodable2718::decode_2718_exact`](https://docs.rs/alloy-eips/2.6.1/alloy_eips/eip2718/trait.Decodable2718.html#method.decode_2718_exact)
+and [`TxEnvelope::tx_hash`](https://github.com/alloy-rs/alloy/blob/main/crates/consensus/src/transaction/envelope.rs),
+it binds identity to a complete signed envelope. It accepts legacy and marker/flag
+`00 01` extended transactions with at least one input, reusing the shared body
+scanner, canonical CompactSize, budgets, and application crypto provider.
+It rejects trailing bytes. `max_tx_bytes` covers the entire buffer, including
+locktime; witness item counts and serialized witness bytes (all stack counts and
+item length prefixes included) are aggregate across inputs. Item lengths are
+bounded individually. Parsing and default software hashing use O(1) space.
+
+The public `txid: Txid` hashes the original stripped version, input/output body,
+and locktime. `wtxid: Wtxid` hashes the full bytes if any stack has elements,
+including a single empty item. Following
+[Core v1.14.9 serialization](https://github.com/dogecoin/dogecoin/blob/v1.14.9/src/primitives/transaction.h#L178-L254),
+extended encodings with all zero-element stacks are accepted and normalize
+`wtxid` to `txid`. This is wire identity, not signature or chain validation.
+Native `TxRef`/block admission stays legacy-only, `ParentCoinbaseRef` keeps its
+one-null-outpoint contract, and PSBT unsigned decoding still permits zero inputs.
+
 ```rust
 use planchet_consensus::{BlockRef, DecodeLimits};
 

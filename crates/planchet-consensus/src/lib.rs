@@ -47,6 +47,7 @@ pub mod script;
 pub mod sighash;
 #[cfg(feature = "alloc")]
 pub mod transaction;
+pub mod wire;
 
 pub use block::{BlockIntegrityError, BlockRef, Transactions, Txids};
 pub use borrowed::{Inputs, Outputs, TxInRef, TxOutRef, TxRef};
@@ -59,6 +60,7 @@ pub use inclusion::{
 pub use merkle::{MerkleError, merkle_root_checked};
 #[cfg(feature = "alloc")]
 pub use transaction::TxOut;
+pub use wire::TransactionIds;
 
 /// Exact legacy wire length from script lengths, without allocation or validation.
 /// Includes canonical CompactSize counts and lengths, with no witness accounting.

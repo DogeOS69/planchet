@@ -11,6 +11,10 @@ pub use base_header::BaseHeaderConversionError;
 mod output;
 #[cfg(feature = "consensus")]
 pub use output::TxOutConversionError;
+#[cfg(feature = "consensus")]
+mod transaction;
+#[cfg(feature = "consensus")]
+pub use transaction::TransactionBytesError;
 
 mod number;
 use alloc::{string::String, vec::Vec};

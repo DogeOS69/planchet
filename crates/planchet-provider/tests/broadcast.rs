@@ -130,29 +130,54 @@ async fn witness_ambiguous_delivery_keeps_canonical_id_and_sends_once() {
 }
 
 #[tokio::test]
-async fn witness_structured_node_rejection_is_preserved_in_full() {
+async fn witness_broadcast_preserves_rpc_fault_and_checks_its_http_status() {
     let (bytes, txid, _) = vector("witness");
-    for code in [-26, -25, -22] {
+    for (status, code, definitive) in [
+        (500, -26, true),
+        (500, -25, true),
+        (500, -22, true),
+        (500, -27, true),
+        (400, -32600, true),
+        (404, -32601, true),
+        (200, -27, true),
+        (202, -26, true),
+        (502, -27, false),
+        (503, -26, false),
+        (400, -26, false),
+        (404, -27, false),
+        (500, -32600, false),
+        (500, -32601, false),
+    ] {
         let mut node = Node::ack(&bytes, &txid.to_string());
-        node.status = 500;
+        node.status = status;
         node.result = Value::Null;
         node.error = json!({"code": code, "message": "64: non-mandatory-script-verify-flag",
             "data": {"policy": "witness", "detail": [1, 2]}});
         let node = Arc::new(node);
-        match Provider::new(node.clone())
+        let error = Provider::new(node.clone())
             .broadcast(&bytes)
             .await
-            .unwrap_err()
-        {
+            .unwrap_err();
+        assert_eq!(node.calls.load(Ordering::SeqCst), 1);
+        let fault = if definitive {
+            error
+        } else {
+            let Error::SubmissionUnknown { txid: local, cause } = error else {
+                panic!("HTTP {status}, RPC {code}: expected ambiguous submission, got {error:?}");
+            };
+            assert_eq!(local, txid);
+            *cause
+        };
+        match fault {
             Error::Rpc {
                 method,
-                status,
+                status: observed,
                 code: actual,
                 message,
                 data,
             } => {
                 assert_eq!(method, "sendrawtransaction");
-                assert_eq!(status, 500);
+                assert_eq!(observed, status);
                 assert_eq!(actual, code);
                 assert_eq!(message, "64: non-mandatory-script-verify-flag");
                 assert_eq!(
@@ -162,7 +187,6 @@ async fn witness_structured_node_rejection_is_preserved_in_full() {
             }
             error => panic!("node rejection changed classification: {error:?}"),
         }
-        assert_eq!(node.calls.load(Ordering::SeqCst), 1);
     }
 }
 

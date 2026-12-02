@@ -1609,6 +1609,25 @@ async fn broadcast_queue_error_keeps_single_submission_and_canonical_txid() {
     assert_eq!(server.finish().len(), 1);
 }
 #[tokio::test]
+async fn broadcast_rejection_with_wrong_response_id_is_ambiguous() {
+    let bytes = &BLOCK[81..];
+    let server = Server::start(vec![Step::body(
+        "sendrawtransaction",
+        json!([hex(bytes)]),
+        500,
+        r#"{"result":null,"error":{"code":-27,"message":"already in chain"},"id":0}"#,
+    )]);
+    let error = Provider::new(transport(&server))
+        .broadcast(bytes)
+        .await
+        .unwrap_err();
+    assert!(matches!(error, Error::SubmissionUnknown { txid, cause }
+        if txid.to_string() == TXID && matches!(*cause, Error::InvalidResponse {
+            ref method, reason: "response id does not match request"
+        } if method == "sendrawtransaction")));
+    assert_eq!(server.finish().len(), 1);
+}
+#[tokio::test]
 async fn broadcast_reconciles_returned_txid_and_preserves_rejections() {
     for (result, expected) in [(TXID, true), (GENESIS, false)] {
         let server = Server::start(vec![Step::result(

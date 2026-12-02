@@ -95,8 +95,11 @@ parsed directly, without an intermediate floating-point JSON value.
   legacy-hash fallback. Decode byte, script and count budgets come from the
   supplied buffer length, so no new application-default size cap is imposed.
   Structural identity checks do not validate signatures, amounts or relay policy:
-  decodable transactions still reach Core, and its structured RPC rejections
-  retain method, HTTP status, code, message and data (including policy details).
+  decodable transactions still reach Core. Broadcast returns an ID-matched RPC
+  error directly on HTTP 2xx or Core's native status for the code (400 for
+  -32600, 404 for -32601, 500 otherwise). Other pairings yield
+  `SubmissionUnknown` with the complete RPC error as the cause. The raw
+  `Client::call` retains method, status, code, message and data for either pairing.
   Ambiguous transport/response failures retain the canonical txid without a
   retry. Reconciliation and any later resubmission belong to the caller.
 - Basic watch-wallet operations are isolated in `wallet.rs`, including complete

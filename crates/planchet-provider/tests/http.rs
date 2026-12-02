@@ -43,6 +43,12 @@ fn parent(confirmations: i64, blockhash: Option<&str>) -> String {
         blockhash.map_or("null".into(), quote)
     )
 }
+fn parent_with_script(script: &str, confirmations: i64, blockhash: Option<&str>) -> String {
+    parent(confirmations, blockhash).replace(r#""hex":"""#, &format!(r#""hex":{}"#, quote(script)))
+}
+fn txout_with_script(script: &str) -> String {
+    txout("88.00000000").replace(r#""hex":"""#, &format!(r#""hex":{}"#, quote(script)))
+}
 
 const FULL_BLOCK: &str = include_str!("fixtures/regtest-115-verbose.json");
 const FULL_HASH: &str = "47ea9ba351b01055d60266eeccefa10f38be653b82d186a3c087366a038eed18";
@@ -1205,6 +1211,193 @@ async fn wrong_hash_and_bad_hex_are_rejected() {
         server.finish();
     }
 }
+#[tokio::test]
+async fn utxo_uses_selected_n_and_hex_in_both_views() {
+    for view in [SpendView::ConfirmedOnly, SpendView::IncludeMempool] {
+        for (selected, other, excluded) in [("51", "6a", false), ("6A", "zz", true)] {
+            let mut parent: serde_json::Value =
+                serde_json::from_str(&parent(1, Some(GENESIS))).unwrap();
+            // Reverse the output order and contradict the selected output's labels.
+            parent["vout"] = json!([
+                {"n":7,"value":1,"scriptPubKey":{"asm":"","hex":other,"type":"nonstandard"}},
+                {"n":0,"value":88,"scriptPubKey":{
+                    "asm":if excluded { "OP_TRUE" } else { "OP_RETURN" },
+                    "hex":selected,"type":if excluded { "pubkeyhash" } else { "nulldata" }
+                }}
+            ]);
+            let mut steps = vec![
+                tip(),
+                Step::result("gettxout", json!([TXID, 0, view.include_mempool()]), "null"),
+                Step::result(
+                    "getrawtransaction",
+                    json!([TXID, true]),
+                    &parent.to_string(),
+                ),
+            ];
+            if !excluded {
+                steps.push(Step::result(
+                    "getblockheader",
+                    json!([GENESIS, true]),
+                    &header(GENESIS),
+                ));
+                steps.push(Step::result("getblockhash", json!([0]), &quote(GENESIS)));
+            }
+            steps.push(tip());
+            let server = Server::start(steps);
+            let observation = Provider::new(transport(&server))
+                .utxo_status(outpoint(), view)
+                .await
+                .unwrap();
+            assert_eq!(observation.view, view);
+            assert_eq!(observation.tip.to_string(), GENESIS);
+            if excluded {
+                assert!(matches!(observation.status, UtxoStatus::Unspendable));
+            } else {
+                assert!(
+                    matches!(observation.status, UtxoStatus::Spent { parent_block: Some(hash) }
+                    if hash.to_string() == GENESIS)
+                );
+            }
+            server.finish();
+        }
+    }
+}
+
+#[tokio::test]
+async fn utxo_rejects_inconsistent_positive_and_malformed_script_hex() {
+    use planchet_consensus::script::MAX_SCRIPT_SIZE;
+    let oversized = "51".repeat(MAX_SCRIPT_SIZE + 1);
+    let malformed_tail = format!("{oversized}zz");
+    for (positive, script, reason) in [
+        (true, "6a", "gettxout returned an unspendable script"),
+        (
+            true,
+            oversized.as_str(),
+            "gettxout returned an unspendable script",
+        ),
+        (true, "0", "invalid scriptPubKey hexadecimal data"),
+        (
+            true,
+            malformed_tail.as_str(),
+            "invalid scriptPubKey hexadecimal data",
+        ),
+        (
+            false,
+            malformed_tail.as_str(),
+            "invalid scriptPubKey hexadecimal data",
+        ),
+    ] {
+        let mut steps = vec![tip()];
+        let method = if positive {
+            "gettxout"
+        } else {
+            "getrawtransaction"
+        };
+        if positive {
+            steps.push(Step::result(
+                "gettxout",
+                json!([TXID, 0, true]),
+                &txout_with_script(script),
+            ));
+        } else {
+            steps.push(Step::result("gettxout", json!([TXID, 0, true]), "null"));
+            steps.push(Step::result(
+                "getrawtransaction",
+                json!([TXID, true]),
+                &parent_with_script(script, 1, Some(GENESIS)),
+            ));
+        }
+        let server = Server::start(steps);
+        let error = Provider::new(transport(&server))
+            .utxo_status(outpoint(), SpendView::IncludeMempool)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, Error::InvalidResponse { method: actual_method, reason: actual_reason }
+            if actual_method == method && actual_reason == reason)
+        );
+        server.finish();
+    }
+}
+
+#[tokio::test]
+async fn utxo_unspendable_still_requires_stable_tip() {
+    let server = Server::start(vec![
+        tip(),
+        Step::result("gettxout", json!([TXID, 0, true]), "null"),
+        Step::result(
+            "getrawtransaction",
+            json!([TXID, true]),
+            &parent_with_script("6a", 1, Some(GENESIS)),
+        ),
+        Step::result("getbestblockhash", json!([]), &quote(TXID)),
+    ]);
+    assert!(matches!(
+        Provider::new(transport(&server))
+            .utxo_status(outpoint(), SpendView::IncludeMempool)
+            .await,
+        Err(Error::TipChanged { .. })
+    ));
+    server.finish();
+}
+
+#[tokio::test]
+async fn utxo_availability_distinguishes_core_absence_from_failures() {
+    for (method, params, unknown) in [
+        (
+            "getrawtransaction",
+            json!([TXID, true]),
+            UtxoUnknown::ParentUnavailable,
+        ),
+        (
+            "getmempoolentry",
+            json!([TXID]),
+            UtxoUnknown::ParentNotObservedInMempool,
+        ),
+    ] {
+        for (status, code, expected_absence) in [
+            (200, -5, true),
+            (500, -5, true),
+            (401, -5, false),
+            (502, -5, false),
+            (500, -8, false),
+        ] {
+            let mut steps = vec![
+                tip(),
+                Step::result("gettxout", json!([TXID, 0, true]), "null"),
+            ];
+            if method == "getmempoolentry" {
+                steps.push(Step::result(
+                    "getrawtransaction",
+                    json!([TXID, true]),
+                    &parent(0, None),
+                ));
+            }
+            let mut fault = status_rpc_error(method, params.clone(), code);
+            fault.status = status;
+            steps.push(fault);
+            if expected_absence {
+                steps.push(tip());
+            }
+            let server = Server::start(steps);
+            let result = Provider::new(transport(&server))
+                .utxo_status(outpoint(), SpendView::IncludeMempool)
+                .await;
+            if expected_absence {
+                assert!(
+                    matches!(result.unwrap().status, UtxoStatus::Unknown(actual) if actual == unknown)
+                );
+            } else {
+                assert!(
+                    matches!(result, Err(Error::Rpc { method: actual_method, code: actual_code, status: actual_status, .. })
+                    if actual_method == method && actual_code == code && actual_status == status)
+                );
+            }
+            server.finish();
+        }
+    }
+}
+
 #[tokio::test]
 async fn utxo_null_is_unknown_when_parent_is_unavailable() {
     let server = Server::start(vec![

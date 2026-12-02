@@ -2,7 +2,10 @@ use crate::{
     BlockCheck, BlockId, Client, Error, check_raw_block,
     types::{self, BlockVerbosity, RpcBlockHash, RpcTxid},
 };
-use planchet_consensus::{BaseHeader, DecodeLimits, WireHeader};
+use planchet_consensus::{
+    BaseHeader, DecodeLimits, WireHeader,
+    script::{MAX_SCRIPT_SIZE, is_unspendable},
+};
 use planchet_primitives::{BlockHash, Network, OutPoint, Txid, sha256d};
 use planchet_transport::Transport;
 use serde::Deserialize;
@@ -456,6 +459,14 @@ impl<T: Transport> Provider<T> {
     }
     /// Brackets chain observations with the best tip. Mempool observations remain ephemeral:
     /// a stable chain tip cannot prove that the mempool remained unchanged.
+    ///
+    /// A null `gettxout` requires a known parent and valid output index. The
+    /// selected output's validated script hex determines [`UtxoStatus::Unspendable`]
+    /// before location checks; this script property does not establish active-chain
+    /// or mempool inclusion. Other scripts require active-chain or mempool evidence
+    /// before inferring a spend. RPC -5 means unavailable only for parent/mempool
+    /// lookups over HTTP 2xx or 500; other errors, including header errors, propagate.
+    /// A positive `gettxout` with an unspendable script is an invalid response.
     pub async fn utxo_status(
         &self,
         outpoint: OutPoint,
@@ -480,6 +491,12 @@ impl<T: Transport> Provider<T> {
         tip: BlockHash,
     ) -> Result<UtxoStatus, Error> {
         if let Some(output) = self.tx_out(outpoint, view).await? {
+            if script_hex_is_unspendable(&output.script_pub_key.hex, "gettxout")? {
+                return Err(Error::InvalidResponse {
+                    method: "gettxout".into(),
+                    reason: "gettxout returned an unspendable script",
+                });
+            }
             if output.bestblock != tip {
                 return Err(Error::TipChanged {
                     before: tip,
@@ -493,13 +510,16 @@ impl<T: Transport> Provider<T> {
         }
         let parent = match self.transaction_info(outpoint.txid).await {
             Ok(parent) => parent,
-            Err(Error::Rpc { code: -5, .. }) => {
+            Err(error) if is_status_absence(&error) => {
                 return Ok(UtxoStatus::Unknown(UtxoUnknown::ParentUnavailable));
             }
             Err(error) => return Err(error),
         };
-        if !parent.vout.iter().any(|o| o.n == outpoint.vout) {
+        let Some(output) = parent.vout.iter().find(|o| o.n == outpoint.vout) else {
             return Ok(UtxoStatus::Unknown(UtxoUnknown::InvalidOutputIndex));
+        };
+        if script_hex_is_unspendable(&output.script_pub_key.hex, "getrawtransaction")? {
+            return Ok(UtxoStatus::Unspendable);
         }
         if parent.confirmations.is_some_and(|n| n > 0) {
             if let Some(blockhash) = parent.blockhash {
@@ -517,7 +537,7 @@ impl<T: Transport> Provider<T> {
         }
         match self.mempool_entry(outpoint.txid).await {
             Ok(_) => Ok(UtxoStatus::Spent { parent_block: None }),
-            Err(Error::Rpc { code: -5, .. }) => {
+            Err(error) if is_status_absence(&error) => {
                 Ok(UtxoStatus::Unknown(UtxoUnknown::ParentNotObservedInMempool))
             }
             Err(error) => Err(error),
@@ -617,6 +637,20 @@ fn is_status_absence(error: &Error) -> bool {
         if (200..300).contains(status) || *status == 500)
 }
 
+fn script_hex_is_unspendable(text: &str, method: &str) -> Result<bool, Error> {
+    if !text.len().is_multiple_of(2) || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(Error::InvalidResponse {
+            method: method.into(),
+            reason: "invalid scriptPubKey hexadecimal data",
+        });
+    }
+    // Validate the entire string, but decode at most 10,001 bytes: beyond that
+    // Core's length predicate is already true. ASCII validation makes slicing safe.
+    let prefix_len = text.len().min((MAX_SCRIPT_SIZE + 1) * 2);
+    let script = decode_hex(&text[..prefix_len], method)?;
+    Ok(is_unspendable(&script))
+}
+
 fn ensure_hash(expected: BlockHash, actual: BlockHash) -> Result<(), Error> {
     if expected != actual {
         Err(Error::HashMismatch { expected, actual })
@@ -687,10 +721,19 @@ pub struct UtxoObservation {
     pub tip: BlockHash,
     pub status: UtxoStatus,
 }
+/// A single-node output observation. Adding `Unspendable` requires downstream
+/// exhaustive matches to handle it separately from `Spent`.
 #[derive(Clone, Debug)]
 pub enum UtxoStatus {
     Unspent(Box<types::TxOut>),
-    Spent { parent_block: Option<BlockHash> },
+    /// The known parent's selected script is excluded from Core's coins view:
+    /// leading `OP_RETURN` or more than 10,000 bytes. No spend or location is inferred.
+    Unspendable,
+    /// Null coins entry with a known output not excluded by `IsUnspendable`,
+    /// and active-chain or mempool evidence for its parent in the requested view.
+    Spent {
+        parent_block: Option<BlockHash>,
+    },
     Unknown(UtxoUnknown),
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,6 +1,6 @@
 #![cfg(feature = "consensus")]
 
-use planchet_consensus::{DecodeError, DecodeLimits};
+use planchet_consensus::{CanonicalTransactionError, DecodeError, DecodeLimits, TransactionIds};
 use planchet_primitives::{Txid, Wtxid, sha256d};
 use planchet_rpc_types::{BlockTransaction, TransactionBytesError};
 
@@ -32,7 +32,7 @@ fn limits() -> DecodeLimits {
 
 #[test]
 fn core_oracle_and_original_mixed_case_bytes() {
-    for mut tx in observations() {
+    for mut tx in observations().into_iter().take(2) {
         let expected = tx.verified_bytes(limits()).unwrap().unwrap();
         for case in [
             tx.hex.as_ref().unwrap().to_uppercase(),
@@ -72,10 +72,53 @@ fn core_oracle_and_original_mixed_case_bytes() {
             }))
         );
     }
-    let tx = &observations()[2];
-    let bytes = tx.verified_bytes(limits()).unwrap().unwrap();
-    assert_eq!(bytes.len(), tx.hex.as_ref().unwrap().len() / 2);
-    assert_ne!(sha256d(&bytes), tx.hash.to_wire_bytes());
+}
+
+#[test]
+fn all_empty_encoding_is_excluded_even_with_matching_id_pair() {
+    let legacy = observations().remove(0);
+    let mut extended = observations().remove(2);
+    assert_eq!(extended.txid, legacy.txid);
+    assert_eq!(extended.hash, legacy.hash);
+    assert_ne!(extended.hex, legacy.hex);
+    assert!(legacy.verified_bytes(limits()).unwrap().is_some());
+    let bytes = base16ct::mixed::decode_vec(extended.hex.as_ref().unwrap()).unwrap();
+    let ids = TransactionIds::decode_exact(&bytes, limits()).unwrap();
+    assert_eq!(ids.txid, extended.txid);
+    assert_eq!(ids.wtxid, extended.hash);
+    for reported_hash in [extended.hash, Wtxid::from_wire_bytes(sha256d(&bytes))] {
+        extended.hash = reported_hash;
+        extended.hex = Some(extended.hex.as_ref().unwrap().to_uppercase());
+        let error = extended.verified_bytes(limits()).unwrap_err();
+        assert_eq!(
+            error,
+            TransactionBytesError::NonCanonical(CanonicalTransactionError::SuperfluousWitness)
+        );
+        let source = core::error::Error::source(&error).unwrap();
+        assert_eq!(
+            source.downcast_ref::<CanonicalTransactionError>(),
+            Some(&CanonicalTransactionError::SuperfluousWitness)
+        );
+        assert_ne!(error.to_string(), source.to_string());
+    }
+}
+
+#[test]
+fn one_zero_length_item_is_canonical_and_returned_unchanged() {
+    let mut tx = observations().remove(0);
+    let legacy = tx.hex.as_ref().unwrap();
+    let end = legacy.len() - 8;
+    tx.hex = Some(format!(
+        "{}0001{}010000{}",
+        &legacy[..8],
+        &legacy[8..end],
+        &legacy[end..]
+    ));
+    tx.hash = "f0bc534ce231f0230402d9c387695072543fab41dabfab81710490e5d38ea62a"
+        .parse()
+        .unwrap();
+    let bytes = base16ct::mixed::decode_vec(tx.hex.as_ref().unwrap()).unwrap();
+    assert_eq!(tx.verified_bytes(limits()).unwrap(), Some(bytes));
 }
 
 #[test]
@@ -122,7 +165,7 @@ fn absence_strict_hex_and_preallocation_budget() {
 
 #[test]
 fn both_declared_hashes_are_independently_required() {
-    for tx in observations() {
+    for tx in observations().into_iter().take(2) {
         let mut bad = tx.clone();
         bad.txid = Txid::ZERO;
         assert_eq!(
@@ -142,18 +185,6 @@ fn both_declared_hashes_are_independently_required() {
             })
         );
     }
-    // The hash of the retained all-empty extended bytes is not Core's hash.
-    let mut tx = observations().remove(2);
-    let bytes = tx.verified_bytes(limits()).unwrap().unwrap();
-    let normalized = tx.hash;
-    tx.hash = Wtxid::from_wire_bytes(sha256d(&bytes));
-    assert_eq!(
-        tx.verified_bytes(limits()),
-        Err(TransactionBytesError::WtxidMismatch {
-            reported: tx.hash,
-            computed: normalized
-        })
-    );
 }
 
 #[test]

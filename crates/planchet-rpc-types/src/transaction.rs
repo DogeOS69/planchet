@@ -1,12 +1,12 @@
 //! Opt-in validation of retained RPC transaction bytes.
 use alloc::vec::Vec;
 use core::fmt;
-use planchet_consensus::{DecodeError, DecodeLimits, TransactionIds};
+use planchet_consensus::{CanonicalTransactionError, DecodeError, DecodeLimits, TransactionIds};
 use planchet_primitives::{Txid, Wtxid};
 
 use crate::BlockTransaction;
 
-/// Retained transaction hex is malformed or inconsistent with its reported IDs.
+/// Retained transaction hex is malformed, noncanonical, or inconsistent with its IDs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TransactionBytesError {
@@ -14,6 +14,8 @@ pub enum TransactionBytesError {
     InvalidHex,
     /// The wire transaction is malformed or exceeds an application budget.
     Decode(DecodeError),
+    /// Core would normalize this accepted input encoding before serving it.
+    NonCanonical(CanonicalTransactionError),
     TxidMismatch {
         reported: Txid,
         computed: Txid,
@@ -29,6 +31,7 @@ impl fmt::Display for TransactionBytesError {
         match self {
             Self::InvalidHex => f.write_str("transaction needs unprefixed ASCII hex pairs"),
             Self::Decode(error) => write!(f, "invalid transaction bytes: {error}"),
+            Self::NonCanonical(error) => write!(f, "noncanonical transaction bytes: {error}"),
             Self::TxidMismatch { reported, computed } => {
                 write!(
                     f,
@@ -49,6 +52,7 @@ impl core::error::Error for TransactionBytesError {
     fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
         match self {
             Self::Decode(error) => Some(error),
+            Self::NonCanonical(error) => Some(error),
             _ => None,
         }
     }
@@ -60,10 +64,12 @@ impl BlockTransaction {
     /// Available with `consensus`. Returns `None` if `hex` is absent. Otherwise,
     /// decodes strict unprefixed ASCII hex pairs (either case), checking the
     /// decoded length against `max_tx_bytes` before allocating the byte vector.
-    /// [`TransactionIds::decode_exact`] rejects suffixes and applies all wire
-    /// budgets. Its `txid` must match `self.txid`, and its `wtxid` must match
-    /// Core's `self.hash`. The returned bytes preserve the original encoding,
-    /// including Core 1.14.9's accepted all-empty witness stacks.
+    /// [`TransactionIds::decode_canonical_exact`] rejects suffixes and applies
+    /// all wire budgets. Its `txid` must match `self.txid`, and its `wtxid` must
+    /// match Core's `self.hash`. Rejects all-zero-element extended witness stacks:
+    /// Core accepts that input encoding but serves stripped legacy bytes with
+    /// the same ID pair. A stack containing one zero-length item is accepted.
+    /// Success returns the original canonical bytes without normalization.
     ///
     /// Makes no RPC calls or reconstruction. This verifies wire identity only,
     /// not signatures, native block admission, inclusion, or other DTO fields
@@ -72,7 +78,7 @@ impl BlockTransaction {
     /// # Errors
     ///
     /// Returns [`TransactionBytesError`] for malformed hex, wire decoding or
-    /// budget failure, or a mismatch in either reported hash.
+    /// budget failure, noncanonical encoding, or a mismatch in either hash.
     pub fn verified_bytes(
         &self,
         limits: DecodeLimits,
@@ -92,7 +98,14 @@ impl BlockTransaction {
         let bytes =
             base16ct::mixed::decode_vec(hex).map_err(|_| TransactionBytesError::InvalidHex)?;
         let ids =
-            TransactionIds::decode_exact(&bytes, limits).map_err(TransactionBytesError::Decode)?;
+            TransactionIds::decode_canonical_exact(&bytes, limits).map_err(
+                |error| match error {
+                    CanonicalTransactionError::Decode(error) => {
+                        TransactionBytesError::Decode(error)
+                    }
+                    error => TransactionBytesError::NonCanonical(error),
+                },
+            )?;
         if ids.txid != self.txid {
             return Err(TransactionBytesError::TxidMismatch {
                 reported: self.txid,

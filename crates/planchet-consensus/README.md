@@ -57,7 +57,25 @@ and locktime. `wtxid: Wtxid` hashes the full bytes if any stack has elements,
 including a single empty item. Following
 [Core v1.14.9 serialization](https://github.com/dogecoin/dogecoin/blob/v1.14.9/src/primitives/transaction.h#L178-L254),
 extended encodings with all zero-element stacks are accepted and normalize
-`wtxid` to `txid`. This is wire identity, not signature or chain validation.
+`wtxid` to `txid`. This models Core's input reader, not the serialization Core
+serves: Core strips that superfluous witness encoding on output.
+
+`TransactionIds::decode_canonical_exact(bytes, limits)` is the independent
+strict boundary for consumers authenticating retained bytes. It shares the
+single structural scan and budgets, then rejects all-zero-element extended
+stacks before hashing. A stack containing one zero-length item remains valid.
+It returns `CanonicalTransactionError::SuperfluousWitness` for that exclusion;
+`CanonicalTransactionError::Decode(DecodeError)` preserves structural errors
+and their `core::error::Error` source. `DecodeError` is unchanged. Successful
+canonical decoding performs the same hash rounds as permissive decoding, with
+no reserialization or digest-based canonicality heuristic.
+
+The supplied real Core 1.14.9 regtest evidence records a fresh signed transaction
+submitted only in all-empty extended form (161 bytes): Core accepted it, then
+served exactly the stripped legacy form (158 bytes) with equal txid and hash
+from both mempool and mined lookups. See the retained
+[evidence and provenance](tests/fixtures/README.md#exact-wire-identity-oracle).
+Both APIs establish wire identity, not signature or chain validation.
 Native `TxRef`/block admission stays legacy-only, `ParentCoinbaseRef` keeps its
 one-null-outpoint contract, and PSBT unsigned decoding still permits zero inputs.
 

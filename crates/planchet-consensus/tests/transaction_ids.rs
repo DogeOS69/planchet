@@ -1,4 +1,6 @@
-use planchet_consensus::{DecodeError, DecodeLimits, ParentCoinbaseRef, TransactionIds, TxRef};
+use planchet_consensus::{
+    CanonicalTransactionError, DecodeError, DecodeLimits, ParentCoinbaseRef, TransactionIds, TxRef,
+};
 use planchet_primitives::{Txid, Wtxid, sha256d};
 
 fn hex(text: &str) -> Vec<u8> {
@@ -60,11 +62,78 @@ fn core_1_14_9_wire_oracle() {
 }
 
 #[test]
+fn canonical_identity_distinguishes_accepted_inputs_from_served_encodings() {
+    for (name, bytes, expected) in vectors() {
+        let canonical = TransactionIds::decode_canonical_exact(&bytes, limits());
+        if name == "empty-stacks" {
+            assert_eq!(
+                canonical,
+                Err(CanonicalTransactionError::SuperfluousWitness)
+            );
+            // Both encodings have the same ID pair under Core-input semantics.
+            assert_ne!(bytes, vectors()[0].1);
+            assert_eq!(TransactionIds::decode_exact(&bytes, limits()), Ok(expected));
+            assert_eq!(
+                TransactionIds::decode_canonical_exact(&vectors()[0].1, limits()),
+                Ok(expected)
+            );
+        } else {
+            assert_eq!(canonical, Ok(expected), "{name}");
+        }
+    }
+}
+
+#[test]
+fn canonical_errors_preserve_decode_sources_before_excluding_witness() {
+    let bytes = &vectors()[2].1;
+    let mut suffixed = bytes.clone();
+    suffixed.push(0);
+    let mut unknown = bytes.clone();
+    unknown[5] = 3;
+    let mut nonminimal = bytes.clone();
+    nonminimal.splice(100..101, [0xfd, 0, 0]);
+    for (bad, limits) in [
+        (&bytes[..bytes.len() - 1], limits()),
+        (suffixed.as_slice(), limits()),
+        (unknown.as_slice(), limits()),
+        (nonminimal.as_slice(), limits()),
+        (
+            bytes.as_slice(),
+            DecodeLimits {
+                max_tx_bytes: bytes.len() - 1,
+                ..limits()
+            },
+        ),
+        (
+            bytes.as_slice(),
+            DecodeLimits {
+                max_witness_bytes: 1,
+                ..limits()
+            },
+        ),
+    ] {
+        let source = TransactionIds::decode_exact(bad, limits).unwrap_err();
+        let error = TransactionIds::decode_canonical_exact(bad, limits).unwrap_err();
+        assert_eq!(error, CanonicalTransactionError::Decode(source));
+        assert_eq!(
+            core::error::Error::source(&error)
+                .unwrap()
+                .downcast_ref::<DecodeError>(),
+            Some(&source)
+        );
+        assert_ne!(error.to_string(), source.to_string());
+    }
+    assert!(core::error::Error::source(&CanonicalTransactionError::SuperfluousWitness).is_none());
+}
+
+#[test]
 fn exact_consumption_including_locktime() {
     for (name, bytes, _) in vectors() {
         for cut in 0..bytes.len() {
-            assert!(
-                TransactionIds::decode_exact(&bytes[..cut], limits()).is_err(),
+            let error = TransactionIds::decode_exact(&bytes[..cut], limits()).unwrap_err();
+            assert_eq!(
+                TransactionIds::decode_canonical_exact(&bytes[..cut], limits()),
+                Err(CanonicalTransactionError::Decode(error)),
                 "{name} cut {cut}"
             );
         }
@@ -122,6 +191,10 @@ fn one_empty_item_is_witness_and_counts_across_inputs() {
     // One empty element in the first stack, zero elements in the second.
     let bytes = extended(&[1, 0, 0]);
     let ids = TransactionIds::decode_exact(&bytes, limits()).unwrap();
+    assert_eq!(
+        TransactionIds::decode_canonical_exact(&bytes, limits()),
+        Ok(ids)
+    );
     assert_eq!(ids.txid, vectors()[0].2.txid);
     assert_ne!(ids.wtxid.to_wire_bytes(), ids.txid.to_wire_bytes());
     // Independently computed with Python hashlib from the literal original bytes.
@@ -400,6 +473,10 @@ fn arbitrary_input_counts_zero_outputs_and_original_signed_body() {
         bytes.resize(body_end + count, 0); // all zero-element witness stacks
         bytes.extend_from_slice(&0xfedcba98u32.to_le_bytes());
         let ids = TransactionIds::decode_exact(&bytes, limits()).unwrap();
+        assert_eq!(
+            TransactionIds::decode_canonical_exact(&bytes, limits()),
+            Err(CanonicalTransactionError::SuperfluousWitness)
+        );
         let mut legacy = bytes[..4].to_vec();
         legacy.extend_from_slice(&bytes[6..body_end]);
         legacy.extend_from_slice(&bytes[bytes.len() - 4..]);

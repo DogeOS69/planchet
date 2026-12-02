@@ -60,7 +60,7 @@ pub use inclusion::{
 pub use merkle::{MerkleError, merkle_root_checked};
 #[cfg(feature = "alloc")]
 pub use transaction::TxOut;
-pub use wire::TransactionIds;
+pub use wire::{CanonicalTransactionError, TransactionIds};
 
 /// Exact legacy wire length from script lengths, without allocation or validation.
 /// Includes canonical CompactSize counts and lengths, with no witness accounting.

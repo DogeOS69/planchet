@@ -80,6 +80,27 @@ fn consensus_ids_and_merkle_pairs_use_the_application_provider() {
             PARTS_CALLS.load(Ordering::Relaxed) - before_parts,
             parts_calls
         );
+        let before = SHA_CALLS.load(Ordering::Relaxed);
+        let before_parts = PARTS_CALLS.load(Ordering::Relaxed);
+        let canonical = planchet_consensus::TransactionIds::decode_canonical_exact(
+            &bytes,
+            DecodeLimits::default(),
+        );
+        if fields[0] == "empty-stacks" {
+            assert_eq!(
+                canonical,
+                Err(planchet_consensus::CanonicalTransactionError::SuperfluousWitness)
+            );
+            assert_eq!(SHA_CALLS.load(Ordering::Relaxed), before);
+            assert_eq!(PARTS_CALLS.load(Ordering::Relaxed), before_parts);
+        } else {
+            assert_eq!(canonical, Ok(ids));
+            assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, sha_calls);
+            assert_eq!(
+                PARTS_CALLS.load(Ordering::Relaxed) - before_parts,
+                parts_calls
+            );
+        }
     }
 
     #[cfg(feature = "alloc")]

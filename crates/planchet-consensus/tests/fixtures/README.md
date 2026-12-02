@@ -37,6 +37,35 @@ assertions in
 [`chainparams.cpp`](https://github.com/dogecoin/dogecoin/blob/v1.14.9/src/chainparams.cpp).
 These constants are independent of planchet.
 
+## Exact wire identity oracle
+
+`wire-txids-vectors.txt` retains independent Dogecoin Core 1.14.9 wire/hash
+observations. Each exact wire hex was passed to `decoderawtransaction`; its
+reported `txid` and `hash` were recorded alongside the input bytes.
+Each row is a label, exact wire hex, RPC-order txid, and RPC-order witness hash.
+The three two-input fixtures are legacy, extended with the second input's
+one-byte witness item `aa`, and extended with both stacks having zero elements.
+Both extended forms retain the legacy txid; Core accepts the all-empty form
+and reports the stripped txid as its witness hash. These are wire reader/hash
+oracle observations, not claims of valid signatures or native block admission.
+No Core process is run by these regression tests.
+
+In a separate real Core 1.14.9 regtest check, a fresh signed one-input transaction
+was submitted only in all-empty extended form (161 bytes). Core accepted it.
+`getrawtransaction <txid> true` was then used first while it was in the mempool
+and again after mining. Both lookups returned exactly the stripped legacy hex
+(158 bytes), with equal `txid` and `hash`. This distinguishes the input encodings
+accepted by `decoderawtransaction` from the serialization served by
+`getrawtransaction`. The signed regtest observation is separate from the
+two-input wire/hash vectors above. Tests retain the reader's permissive behavior,
+while the canonical decoder and RPC retained-byte helper exclude all-empty
+extended encoding. Neither regression suite runs a Core node.
+
+The separate one-empty-item regression inserts witness bytes `01 00 00` into
+the extended form of that legacy fixture. Its frozen witness hash was computed
+independently with Python `hashlib.sha256(sha256(raw).digest()).digest()[::-1]`.
+It differs from all-zero-element stacks because its first stack has an element.
+
 ## Existing DogeOS native fixtures
 
 `dogeos-regtest-{429..434}.bin` are the six raw block strings extracted from

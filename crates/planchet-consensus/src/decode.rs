@@ -14,6 +14,7 @@ pub struct DecodeLimits {
     pub max_header_bytes: usize,
     pub max_parent_coinbase_bytes: usize,
     pub max_merkle_branch_hashes: usize,
+    /// Aggregate witness elements across all inputs of one transaction.
     pub max_witness_items: usize,
     pub max_witness_item_bytes: usize,
     /// Aggregate serialized witness bytes, including counts and item lengths.

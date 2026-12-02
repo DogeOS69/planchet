@@ -6,9 +6,14 @@ use planchet_primitives::Txid;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 static SHA_CALLS: AtomicUsize = AtomicUsize::new(0);
+static PARTS_CALLS: AtomicUsize = AtomicUsize::new(0);
 struct Provider;
 static PROVIDER: Provider = Provider;
 impl CryptoProvider for Provider {
+    fn sha256_parts(&self, parts: &[&[u8]]) -> [u8; 32] {
+        PARTS_CALLS.fetch_add(1, Ordering::Relaxed);
+        SoftwareCrypto.sha256_parts(parts)
+    }
     fn sha256(&self, input: &[u8]) -> [u8; 32] {
         SHA_CALLS.fetch_add(1, Ordering::Relaxed);
         SoftwareCrypto.sha256(input)
@@ -53,6 +58,50 @@ fn consensus_ids_and_merkle_pairs_use_the_application_provider() {
             .is_err()
     );
     assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, 2);
+
+    for (line, (sha_calls, parts_calls)) in include_str!("fixtures/wire-txids-vectors.txt")
+        .lines()
+        .zip([(2, 0), (3, 1), (1, 1)])
+    {
+        let fields: Vec<_> = line.split_whitespace().collect();
+        let bytes: Vec<_> = fields[1]
+            .as_bytes()
+            .chunks_exact(2)
+            .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        let before = SHA_CALLS.load(Ordering::Relaxed);
+        let before_parts = PARTS_CALLS.load(Ordering::Relaxed);
+        let ids = planchet_consensus::TransactionIds::decode_exact(&bytes, DecodeLimits::default())
+            .unwrap();
+        assert_eq!(ids.txid.to_string(), fields[2]);
+        assert_eq!(ids.wtxid.to_string(), fields[3]);
+        assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, sha_calls);
+        assert_eq!(
+            PARTS_CALLS.load(Ordering::Relaxed) - before_parts,
+            parts_calls
+        );
+        let before = SHA_CALLS.load(Ordering::Relaxed);
+        let before_parts = PARTS_CALLS.load(Ordering::Relaxed);
+        let canonical = planchet_consensus::TransactionIds::decode_canonical_exact(
+            &bytes,
+            DecodeLimits::default(),
+        );
+        if fields[0] == "empty-stacks" {
+            assert_eq!(
+                canonical,
+                Err(planchet_consensus::CanonicalTransactionError::SuperfluousWitness)
+            );
+            assert_eq!(SHA_CALLS.load(Ordering::Relaxed), before);
+            assert_eq!(PARTS_CALLS.load(Ordering::Relaxed), before_parts);
+        } else {
+            assert_eq!(canonical, Ok(ids));
+            assert_eq!(SHA_CALLS.load(Ordering::Relaxed) - before, sha_calls);
+            assert_eq!(
+                PARTS_CALLS.load(Ordering::Relaxed) - before_parts,
+                parts_calls
+            );
+        }
+    }
 
     #[cfg(feature = "alloc")]
     {

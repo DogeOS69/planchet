@@ -72,14 +72,35 @@ requested variant. There is no shape-guessing `Deserialize` for `Block`.
 `size`, `vsize`, optional `weight`, `version`, `locktime`, ordered `vin`/`vout`,
 and optional `hex` of Core-supplied serialized bytes, with no local reconstruction.
 Outputs reuse `TransactionOutput` and `RpcAmount`.
+
+With `consensus`, opt-in `BlockTransaction::verified_bytes(limits)` returns
+`Result<Option<Vec<u8>>, TransactionBytesError>`. Absent `hex` returns `None`;
+present hex must be unprefixed ASCII pairs of either case, without whitespace.
+The decoded length is checked against `max_tx_bytes` before allocating. The
+consensus `TransactionIds::decode_canonical_exact` API enforces complete consumption,
+canonical structure and all budgets, and both computed IDs must match the
+reported `txid` and `hash`. Success returns the original canonical bytes.
+All-zero-element extended stacks are excluded with
+`TransactionBytesError::NonCanonical(CanonicalTransactionError::SuperfluousWitness)`;
+a stack containing one zero-length item is accepted. Core 1.14.9 accepts the
+all-empty input but serves stripped legacy bytes with the same ID pair. The
+[supplied real regtest evidence](../planchet-consensus/tests/fixtures/README.md#exact-wire-identity-oracle)
+records that behavior for both mempool and mined lookups. Permissive input
+semantics remain available separately in `TransactionIds::decode_exact`.
+Typed errors distinguish invalid hex, wire/budget errors, canonical exclusions
+(both with an error source), txid mismatch and witness hash mismatch. This does not
+check other DTO fields, signatures, inclusion, or native block admission, and
+does not change lookup or broadcast behavior.
+
 `TransactionInput` has `kind`, `sequence`, optional `script_sig: ScriptSig`
 (`asm`, `hex`), and optional `txinwitness: Vec<String>`. Its kind is
 `TransactionInputKind::Coinbase { coinbase }` or `Spend { txid: Txid, vout: u32 }`.
 Mixed coinbase/outpoint fields, incomplete outpoints, and explicit null category
 fields are rejected. Core reports `hash` using `GetWitnessHash`; its bytes equal
 `txid` for transactions without witness data. The fields remain independent;
-neither is recomputed from optional hex. The synthetic DTO test deliberately uses
-different IDs to check that both reported values are preserved.
+deserialization does not recompute either from optional hex. The synthetic DTO
+test deliberately uses different IDs to check that both reported values are
+preserved.
 
 `TransactionResponse` wraps the same complete `BlockTransaction` in its public
 `transaction` field, alongside optional `blockhash: Option<BlockHash>`,

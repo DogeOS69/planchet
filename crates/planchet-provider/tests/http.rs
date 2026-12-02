@@ -981,28 +981,49 @@ async fn legacy_boolean_is_explicit_and_never_replayed_on_error() {
 }
 #[tokio::test]
 async fn structured_core_errors_survive_non_success_statuses() {
-    for status in [200, 500, 503] {
+    for (status, code, compatible) in [
+        (200, -28, true),
+        (299, -32601, true),
+        (300, -28, false),
+        (400, -32600, true),
+        (404, -32601, true),
+        (500, -28, true),
+        (400, -32601, false),
+        (404, -32600, false),
+        (500, -32600, false),
+        (500, -32601, false),
+        (401, -32601, false),
+        (503, -28, false),
+        (504, -32601, false),
+    ] {
         let server = Server::start(vec![Step::body(
             "getblockcount",
             json!([]),
             status,
-            r#"{"result":null,"error":{"code":-28,"message":"Loading block index","data":{"attempt":9007199254740993}},"id":$ID}"#,
+            &format!(
+                r#"{{"result":null,"error":{{"code":{code},"message":"RPC error","data":{{"attempt":9007199254740993}}}},"id":$ID}}"#
+            ),
         )]);
         let error = Provider::new(transport(&server))
             .block_count()
             .await
             .unwrap_err();
+        assert_eq!(
+            error.is_core_compatible_rpc_error(),
+            compatible,
+            "HTTP {status}, code {code}"
+        );
         match error {
             Error::Rpc {
                 method,
-                code,
+                code: actual_code,
                 message,
                 data,
                 status: s,
             } => {
                 assert_eq!(method, "getblockcount");
-                assert_eq!(code, -28);
-                assert_eq!(message, "Loading block index");
+                assert_eq!(actual_code, code);
+                assert_eq!(message, "RPC error");
                 assert_eq!(s, status);
                 assert_eq!(data.unwrap().get(), r#"{"attempt":9007199254740993}"#);
             }
@@ -1015,6 +1036,7 @@ async fn structured_core_errors_survive_non_success_statuses() {
 async fn rejects_wrong_missing_duplicate_and_malformed_envelopes() {
     for body in [
         r#"{"result":1,"error":null,"id":99}"#,
+        r#"{"result":null,"error":{"code":-32601,"message":"unknown method"},"id":99}"#,
         r#"{"result":1,"error":null,"id":"1"}"#,
         r#"{"result":1,"error":null,"id":null}"#,
         r#"{"result":1,"error":null}"#,
@@ -1028,13 +1050,12 @@ async fn rejects_wrong_missing_duplicate_and_malformed_envelopes() {
         "Work queue depth exceeded",
     ] {
         let server = Server::start(vec![Step::body("getblockcount", json!([]), 200, body)]);
-        assert!(
-            matches!(
-                Provider::new(transport(&server)).block_count().await,
-                Err(Error::InvalidResponse { .. })
-            ),
-            "{body}"
-        );
+        let error = Provider::new(transport(&server))
+            .block_count()
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::InvalidResponse { .. }), "{body}");
+        assert!(!error.is_core_compatible_rpc_error(), "{body}");
         server.finish();
     }
 }
@@ -1048,9 +1069,12 @@ async fn http_errors_without_envelopes_remain_http_errors() {
         (500, r#"{"result":1,"error":null,"id":$ID}"#),
     ] {
         let server = Server::start(vec![Step::body("getblockcount", json!([]), status, body)]);
-        assert!(
-            matches!(Provider::new(transport(&server)).block_count().await,Err(Error::HttpStatus{status:s}) if s==status)
-        );
+        let error = Provider::new(transport(&server))
+            .block_count()
+            .await
+            .unwrap_err();
+        assert!(matches!(error, Error::HttpStatus { status: s } if s == status));
+        assert!(!error.is_core_compatible_rpc_error());
         server.finish();
     }
 }

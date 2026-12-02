@@ -141,6 +141,8 @@ async fn witness_broadcast_preserves_rpc_fault_and_checks_its_http_status() {
         (404, -32601, true),
         (200, -27, true),
         (202, -26, true),
+        (401, -26, false),
+        (504, -26, false),
         (502, -27, false),
         (503, -26, false),
         (400, -26, false),

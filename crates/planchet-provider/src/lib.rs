@@ -81,6 +81,27 @@ pub enum Error {
         cause: Box<Error>,
     },
 }
+impl Error {
+    /// Whether this is an RPC error whose HTTP status is compatible with its JSON-RPC code.
+    ///
+    /// The client checks the response ID before returning [`Error::Rpc`].
+    /// Dogecoin Core 1.14.9 uses 400 for -32600, 404 for -32601, and 500 for
+    /// other codes. HTTP 2xx is also accepted for RPC-compatible endpoints.
+    /// This checks response shape only. An intermediary can produce the same
+    /// status and code, so a match does not authenticate the response's origin.
+    pub fn is_core_compatible_rpc_error(&self) -> bool {
+        let Self::Rpc { status, code, .. } = self else {
+            return false;
+        };
+        let core_status = match code {
+            -32600 => 400,
+            -32601 => 404,
+            _ => 500,
+        };
+        (200..300).contains(status) || *status == core_status
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {

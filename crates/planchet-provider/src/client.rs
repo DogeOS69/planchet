@@ -125,6 +125,12 @@ impl<T: Transport> Client<T> {
         let reply: Reply = match serde_json::from_slice(&response.body) {
             Ok(reply) => reply,
             Err(_) if !(200..300).contains(&response.status) => {
+                if response.body.trim_ascii() == b"Work queue depth exceeded" {
+                    return Err(Error::WorkQueueFull {
+                        method: method.into(),
+                        status: response.status,
+                    });
+                }
                 return Err(Error::HttpStatus {
                     status: response.status,
                 });

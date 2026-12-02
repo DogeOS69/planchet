@@ -212,6 +212,11 @@ anchor/tip changes, and ambiguous submissions. No request bodies or credentials
 appear in transport/request/client Debug output; raw reqwest URL errors are
 intentionally not exposed.
 
+On a non-2xx response, the exact plain-text body `Work queue depth exceeded`
+(ignoring surrounding ASCII whitespace) produces `Error::WorkQueueFull` with
+the method and observed HTTP status. For broadcasts it is the cause of
+`Error::SubmissionUnknown`, which retains the transaction ID for reconciliation.
+
 ## Executed verification
 
 ```sh

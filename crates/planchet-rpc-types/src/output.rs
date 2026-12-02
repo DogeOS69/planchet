@@ -1,8 +1,9 @@
-use crate::{RpcAmount, TransactionOutput, TxOut};
+use crate::{RpcAmount, TransactionOutput, TxOut, wallet::Unspent};
 use core::fmt;
 use planchet_consensus::TxOut as ConsensusTxOut;
 
-/// An RPC output's `scriptPubKey.hex` is malformed.
+/// An RPC output's script content is malformed hex: nested `scriptPubKey.hex`
+/// for transaction/gettxout outputs, or the flat `scriptPubKey` wallet field.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TxOutConversionError {
@@ -13,7 +14,7 @@ pub enum TxOutConversionError {
 impl fmt::Display for TxOutConversionError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidScriptHex => f.write_str("scriptPubKey.hex must contain ASCII hex pairs"),
+            Self::InvalidScriptHex => f.write_str("output script must contain ASCII hex pairs"),
         }
     }
 }
@@ -46,6 +47,23 @@ impl TransactionOutput {
     /// consists of ASCII hex pairs in either case. An empty script is valid.
     pub fn try_to_consensus(&self) -> Result<ConsensusTxOut, TxOutConversionError> {
         convert_output(&self.value, &self.script_pub_key.hex)
+    }
+}
+
+impl Unspent {
+    /// Convert this `listunspent` observation into an owned wire output.
+    ///
+    /// Available with the `consensus` feature. Like [`TxOut::try_to_consensus`],
+    /// preserves the exact koinu amount and raw script bytes. Core's wallet
+    /// `scriptPubKey` is a flat hex string. Wallet metadata, including
+    /// `spendable`, `solvable`, and `redeemScript`, is ignored; no script or
+    /// wallet policy is applied.
+    ///
+    /// # Errors
+    /// Returns [`TxOutConversionError::InvalidScriptHex`] unless `scriptPubKey`
+    /// consists of ASCII hex pairs in either case. An empty script is valid.
+    pub fn try_to_consensus(&self) -> Result<ConsensusTxOut, TxOutConversionError> {
+        convert_output(&self.amount, &self.script_pub_key)
     }
 }
 

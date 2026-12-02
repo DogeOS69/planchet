@@ -44,13 +44,23 @@ out-of-i32 exponents, and results beyond u64::MAX are rejected. JSON grammar
 validation precedes the primitives' more permissive legacy decimal text parser.
 Wallet signed values live in `wallet.rs` and have their own signed contract.
 
-With `consensus`, both `TxOut` (`gettxout`) and `TransactionOutput` (an entry
-in `vout`) expose `try_to_consensus(&self)`, returning an owned
+With `consensus`, `TxOut` (`gettxout`), `TransactionOutput` (an entry in `vout`),
+and `wallet::Unspent` (`listunspent`) expose `try_to_consensus(&self)`, returning an owned
 `planchet_consensus::TxOut`. The conversion takes the exact u64 koinu value and
-decodes `scriptPubKey.hex` as ASCII hex pairs of either case. Empty scripts are
-valid. It preserves the script bytes and skips RPC metadata, including assembly
-and the output index, as well as script and payment policy checks. Malformed
-hex returns `TxOutConversionError`, which implements `core::error::Error`.
+decodes the script content as ASCII hex pairs of either case: nested
+`scriptPubKey.hex` for the first two DTOs, and the flat `scriptPubKey` string
+for wallet entries. Empty scripts are valid. The shared converter preserves
+script bytes and skips RPC metadata, including assembly, output index,
+spendability, solvability, and redeem scripts, as well as script and payment
+policy checks. Malformed hex returns the same `TxOutConversionError`, whose
+display describes script content independently of the RPC field shape and
+which implements `core::error::Error`.
+
+`wallet::Unspent::outpoint()` is available without optional features and returns
+a `planchet_primitives::OutPoint` by copying the reported typed txid and `vout`,
+preserving wire byte order without allocation. The outpoint and optional
+consensus conversion provide the reported output data without establishing
+unspentness, chain inclusion, or wallet eligibility.
 
 Hash fields use the primitives' canonical Display/FromStr boundary. Verbose
 blocks with txids remain distinct from raw wire bytes; verbose transaction DTOs

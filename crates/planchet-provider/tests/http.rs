@@ -224,8 +224,16 @@ async fn transaction_status_short_circuits_or_checks_the_reported_block() {
                 confirmations: 4,
             },
         ),
+        (
+            Some(0),
+            Some(4),
+            TransactionStatus::Confirmed {
+                block_hash,
+                confirmations: 4,
+            },
+        ),
         (Some(0), Some(-1), TransactionStatus::Stale { block_hash }),
-        (Some(-1), Some(-1), TransactionStatus::Stale { block_hash }),
+        (None, Some(-1), TransactionStatus::Stale { block_hash }),
     ] {
         let mut steps = vec![Step::result(
             "getrawtransaction",
@@ -298,11 +306,25 @@ async fn transaction_status_probes_mempool_once_when_no_block_is_located() {
 
 #[tokio::test]
 async fn transaction_status_rejects_contradictory_transaction_and_header_counts() {
-    for count in [1, -1] {
+    for block_hash in [None, Some(FULL_HASH)] {
+        for count in [-1, -2] {
+            let server = Server::start(vec![Step::result(
+                "getrawtransaction",
+                json!([COINBASE, true]),
+                &status_transaction(0, Some(count), block_hash),
+            )]);
+            assert!(
+                matches!(Provider::new(transport(&server)).get_transaction_status(COINBASE.parse().unwrap()).await,
+                Err(Error::InvalidResponse { method, reason: "transaction confirmations cannot be negative" }) if method == "getrawtransaction")
+            );
+            assert_eq!(server.finish().len(), 1);
+        }
+    }
+    {
         let server = Server::start(vec![Step::result(
             "getrawtransaction",
             json!([PAYMENT, true]),
-            &status_transaction(1, Some(count), None),
+            &status_transaction(1, Some(1), None),
         )]);
         assert!(
             matches!(Provider::new(transport(&server)).get_transaction_status(PAYMENT.parse().unwrap()).await,
@@ -376,6 +398,84 @@ async fn transaction_status_propagates_non_absence_errors_without_fallback() {
             None => assert!(matches!(error, Error::HttpStatus { status: 503 })),
         }
         assert_eq!(server.finish().len(), calls);
+    }
+}
+
+#[tokio::test]
+async fn transaction_status_limits_absence_to_success_or_core_http_status() {
+    for method in ["getrawtransaction", "getmempoolentry"] {
+        for (status, absence_allowed) in [(200, true), (500, true), (401, false), (502, false)] {
+            let params = if method == "getrawtransaction" {
+                json!([PAYMENT, true])
+            } else {
+                json!([PAYMENT])
+            };
+            let mut fault = status_rpc_error(method, params, -5);
+            fault.status = status;
+            let steps = if method == "getrawtransaction" {
+                let mut steps = vec![fault];
+                if absence_allowed {
+                    steps.push(Step::result(
+                        "getmempoolentry",
+                        json!([PAYMENT]),
+                        r#"{"size":225,"fee":0.00226,"time":1795769317,"height":115}"#,
+                    ));
+                }
+                steps
+            } else {
+                vec![
+                    Step::result(
+                        "getrawtransaction",
+                        json!([PAYMENT, true]),
+                        lookup_transactions()[1].get(),
+                    ),
+                    fault,
+                ]
+            };
+            let calls = steps.len();
+            let server = Server::start(steps);
+            let result = Provider::new(transport(&server))
+                .get_transaction_status(PAYMENT.parse().unwrap())
+                .await;
+            if absence_allowed {
+                let expected = if method == "getrawtransaction" {
+                    TransactionStatus::Mempool
+                } else {
+                    TransactionStatus::NotObserved
+                };
+                assert_eq!(result.unwrap(), expected);
+            } else {
+                assert!(
+                    matches!(result, Err(Error::Rpc { method: actual, code: -5, message, status: actual_status, .. })
+                    if actual == method && message == "Core failure" && actual_status == status)
+                );
+            }
+            assert_eq!(server.finish().len(), calls);
+        }
+    }
+}
+
+#[tokio::test]
+async fn transaction_status_preserves_mempool_errors_after_verbose_absence() {
+    for code in [Some(-8), None] {
+        let mut unavailable = status_rpc_error("getrawtransaction", json!([PAYMENT, true]), -5);
+        unavailable.status = 200; // Accepted ID-matched proxy response.
+        let fault = match code {
+            Some(code) => status_rpc_error("getmempoolentry", json!([PAYMENT]), code),
+            None => Step::body("getmempoolentry", json!([PAYMENT]), 502, "gateway failure"),
+        };
+        let server = Server::start(vec![unavailable, fault]);
+        let error = Provider::new(transport(&server))
+            .get_transaction_status(PAYMENT.parse().unwrap())
+            .await
+            .unwrap_err();
+        match code {
+            Some(_) => assert!(
+                matches!(error, Error::Rpc { method, code: -8, status: 500, .. } if method == "getmempoolentry")
+            ),
+            None => assert!(matches!(error, Error::HttpStatus { status: 502 })),
+        }
+        assert_eq!(server.finish().len(), 2);
     }
 }
 

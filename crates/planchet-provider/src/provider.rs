@@ -354,16 +354,22 @@ impl<T: Transport> Provider<T> {
     /// and [receipt lookup](https://docs.rs/alloy-provider/2.6.1/alloy_provider/trait.Provider.html#method.get_transaction_receipt),
     /// adapted to Dogecoin transaction location rather than EVM execution receipts.
     /// Reuses [`Self::get_transaction_by_hash`] and its txid check. A positive
-    /// confirmation count with a block hash returns in one RPC. Otherwise a
-    /// reported block hash is checked with [`Self::get_header_by_hash`]: positive
-    /// header confirmations mean confirmed, -1 means stale, and zero or less
-    /// than -1 is an invalid response. A nonzero transaction count without a
-    /// block hash is also invalid.
+    /// confirmation count with a block hash returns in one RPC. Negative
+    /// transaction counts are invalid, even with a block hash, before any further
+    /// RPC. With a block hash and absent/zero count, [`Self::get_header_by_hash`]
+    /// checks the reported block: positive header confirmations mean confirmed,
+    /// -1 means stale, and zero or less than -1 is an invalid response. A positive
+    /// transaction count without a block hash is also invalid.
     ///
-    /// Without a reported block (or on Core RPC -5 from the transaction lookup),
-    /// one [`Self::mempool_entry`] call distinguishes mempool presence from
+    /// Without a reported block, an absent count or a compatibility zero count
+    /// establishes no location until the mempool probe. These cases, or an
+    /// accepted Core RPC -5 from the transaction lookup, trigger one
+    /// [`Self::mempool_entry`] call to distinguish mempool presence from
     /// [`TransactionStatus::NotObserved`]. Only Core RPC -5 from that probe means
-    /// not observed. Header errors, other RPC errors, transport/HTTP failures,
+    /// not observed. At both stages, -5 is accepted only in a well-formed,
+    /// ID-matched envelope with HTTP success (2xx) or Core's native HTTP 500.
+    /// Other statuses retain the original RPC error, including its HTTP status.
+    /// Header errors, other RPC errors, transport/HTTP failures,
     /// malformed responses and identity mismatches propagate unchanged.
     ///
     /// These are single-node observations across non-atomic RPCs. Historical
@@ -373,6 +379,12 @@ impl<T: Transport> Provider<T> {
     /// guarantee. There are no extra tip reads or application policy decisions.
     pub async fn get_transaction_status(&self, txid: Txid) -> Result<TransactionStatus, Error> {
         match self.get_transaction_by_hash(txid).await {
+            Ok(transaction) if transaction.confirmations.is_some_and(|count| count < 0) => {
+                return Err(Error::InvalidResponse {
+                    method: "getrawtransaction".into(),
+                    reason: "transaction confirmations cannot be negative",
+                });
+            }
             Ok(transaction) => match (transaction.blockhash, transaction.confirmations) {
                 (Some(block_hash), Some(confirmations)) if confirmations > 0 => {
                     return Ok(TransactionStatus::Confirmed {
@@ -402,12 +414,12 @@ impl<T: Transport> Provider<T> {
                 }
                 (None, _) => {}
             },
-            Err(Error::Rpc { code: -5, .. }) => {}
+            Err(error) if is_status_absence(&error) => {}
             Err(error) => return Err(error),
         }
         match self.mempool_entry(txid).await {
             Ok(_) => Ok(TransactionStatus::Mempool),
-            Err(Error::Rpc { code: -5, .. }) => Ok(TransactionStatus::NotObserved),
+            Err(error) if is_status_absence(&error) => Ok(TransactionStatus::NotObserved),
             Err(error) => Err(error),
         }
     }
@@ -598,6 +610,13 @@ impl<'a, T: Transport> IntoFuture for GetBlock<'a, T> {
     }
 }
 
+// Client has already validated the envelope and request ID. Only this classifier
+// interprets -5 as absence, accepting proxy success or Core's native error status.
+fn is_status_absence(error: &Error) -> bool {
+    matches!(error, Error::Rpc { code: -5, status, .. }
+        if (200..300).contains(status) || *status == 500)
+}
+
 fn ensure_hash(expected: BlockHash, actual: BlockHash) -> Result<(), Error> {
     if expected != actual {
         Err(Error::HashMismatch { expected, actual })
@@ -656,7 +675,8 @@ pub enum TransactionStatus {
     Stale { block_hash: BlockHash },
     /// A successful `getmempoolentry` observation.
     Mempool,
-    /// No block was located and Core returned -5 from `getmempoolentry`.
+    /// No block was located and Core returned -5 from `getmempoolentry`
+    /// with HTTP success or 500.
     /// This does not prove that the transaction never existed or cannot be mined.
     NotObserved,
 }

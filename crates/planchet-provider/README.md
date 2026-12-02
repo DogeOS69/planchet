@@ -146,14 +146,21 @@ it observes a transaction by hash; Dogecoin location has no EVM execution receip
 
 The method reuses the txid-checked `get_transaction_by_hash`. Positive
 confirmations plus a block hash short-circuit in one `getrawtransaction(txid,
-true)` RPC. With a block hash and absent/nonpositive count, a hash-checked
-`getblockheader(hash, true)` returns confirmed for a positive count, stale for
--1, or `InvalidResponse` for zero/less than -1. Nonzero transaction confirmations
+true)` RPC. Negative transaction confirmation counts are invalid even with a
+block hash, and fail before any other RPC. With a block hash and absent/zero
+count, a hash-checked `getblockheader(hash, true)` returns confirmed for a positive
+count, stale for -1, or `InvalidResponse` for zero/less than -1. Positive confirmations
 without a block hash are contradictory and fail before any other call.
 
-With no block and absent/zero count, or Core RPC -5 from the transaction lookup,
+Zero without a block is explicitly accepted for compatibility, but establishes
+no location until the mempool probe, just like an absent count. In either case,
+or on an accepted Core RPC -5 from the transaction lookup,
 one `getmempoolentry(txid)` probe returns `Mempool` on success and `NotObserved`
-only on Core RPC -5. A known stale block does not trigger a mempool probe.
+only on an accepted Core RPC -5. For both stages, only a well-formed, ID-matched
+-5 envelope at HTTP success (2xx) or Core's native HTTP 500 permits absence
+classification. At other non-success statuses (for example 401 or 502), the
+original RPC error and its status propagate unchanged. A known stale block does
+not trigger a mempool probe.
 Header-not-found, other RPC codes (including -8), HTTP/transport/parse failures,
 and wrong identities propagate as errors, never as absence.
 

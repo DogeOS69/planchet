@@ -31,7 +31,14 @@ The tests use fixed expected results, not another path through the implementatio
   136, 137, 271, 272, and 273 straddle its 136-byte rate and catch SHA3 domain
   separator substitution and boundary padding mistakes. Expected values are
   literals; no alternate implementation runs inside the tests.
-- Asymmetric `00..1f` bytes have literal expected text order. Decimal and fee
+- A signed one-input P2PKH sweep on Dogecoin Core 1.14.9 regtest spent
+  1,000,003 koinu in fees (previous output value minus the signed output value).
+  Core's `decoderawtransaction` reported 191 virtual bytes for txid
+  `fde4457cc11ff08e8068b4ad0bdaa0b5f7f8a152f4831f0bd03931c5ccd42607`.
+  The sweep CLI reported 5,235,617 koinu per kvB, the integer quotient of
+  1,000,003,000 divided by 191 (remainder 153). A second signed sweep with
+  the same fee measured 192 virtual bytes and reported 5,208,348 koinu per kvB.
+- Asymmetric `00..1f` bytes have literal expected text order. Decimal and budgeted fee
   expectations use integer place values and hand-calculated upward rounding.
   Decimal compatibility follows the existing DogeOS RPC conversion contract at
   `dogeos-core/crates/dogecoin_rpc_client/src/dogecoin_rpc/amount.rs`: scale is

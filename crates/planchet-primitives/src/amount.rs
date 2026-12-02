@@ -1,5 +1,5 @@
 //! Exact, nonnegative amounts and explicit koinu/1,000-vbyte fee rates.
-use core::{fmt, str::FromStr};
+use core::{fmt, num::NonZeroU64, str::FromStr};
 
 pub const KOINU_PER_DOGE: u64 = 100_000_000;
 
@@ -139,10 +139,11 @@ impl FromStr for Amount {
     }
 }
 
-/// A budget rate in koinu per 1,000 virtual bytes (kvB, not KiB).
+/// A fee rate in koinu per 1,000 virtual bytes (kvB).
 ///
-/// Fees round upward. This is a budgeting rule, not a reproduction of a node's
-/// historical relay-fee or dust policy. Legacy Dogecoin bytes equal virtual bytes.
+/// [Budgeted fees](Self::fee_for_vbytes) round up to whole koinu.
+/// [Effective rates](Self::from_fee_and_vbytes) round down to whole koinu per kvB.
+/// For legacy Dogecoin transactions the serialized size in bytes equals the virtual size.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub struct FeeRate(u64);
 
@@ -151,6 +152,19 @@ impl FeeRate {
 
     pub const fn from_koinu_per_kvb(koinu_per_kvb: u64) -> Self {
         Self(koinu_per_kvb)
+    }
+
+    /// Calculates the effective rate from the fee paid and the signed transaction's virtual size.
+    ///
+    /// Uses integer division as in [Dogecoin Core's fee-rate constructor](https://github.com/dogecoin/dogecoin/blob/v1.14.9/src/amount.cpp#L13-L22).
+    /// Returns `None` if the rounded-down rate exceeds `u64::MAX`.
+    pub const fn from_fee_and_vbytes(fee: Amount, vbytes: NonZeroU64) -> Option<Self> {
+        let rate = fee.to_koinu() as u128 * 1_000 / vbytes.get() as u128;
+        if rate > u64::MAX as u128 {
+            None
+        } else {
+            Some(Self(rate as u64))
+        }
     }
 
     pub const fn to_koinu_per_kvb(self) -> u64 {

@@ -1,4 +1,5 @@
 //! Independent expectations and provenance are described in VECTORS.md.
+use core::num::NonZeroU64;
 use planchet_primitives::{
     Address, AddressError, AddressKind, Amount, BlockHash, FeeRate, Hash160, MerkleRoot, Network,
     OutPoint, ParseAmountError, Sighash, Txid, Wtxid, hash160, sha256d,
@@ -323,4 +324,32 @@ fn amount_arithmetic_and_fee_rounding_are_checked() {
     assert!(OutPoint::NULL.is_null());
     assert!(!OutPoint::new(Txid::ZERO, 0).is_null());
     assert!(!OutPoint::new(Txid::from_wire_bytes([1; 32]), u32::MAX).is_null());
+}
+
+#[test]
+fn paid_fee_and_signed_vsize_give_effective_rate() {
+    // Core 1.14.9 regtest sweep, recorded in VECTORS.md.
+    const SWEEP_RATE: Option<FeeRate> =
+        FeeRate::from_fee_and_vbytes(Amount::from_koinu(1_000_003), NonZeroU64::new(191).unwrap());
+    assert_eq!(SWEEP_RATE, Some(FeeRate::from_koinu_per_kvb(5_235_617)));
+
+    for (koinu, vbytes, expected) in [
+        (1_000_003, 192, Some(5_208_348)), // Independent signed sweep.
+        (0, 1, Some(0)),
+        (1, 1_001, Some(0)),
+        (1, 1_000, Some(1)),
+        (u64::MAX, u64::MAX, Some(1_000)),
+        (u64::MAX, 1_000, Some(u64::MAX)),
+        // The exact rate is fractional, but its floor still fits.
+        (u64::MAX - u64::MAX / 1_000, 999, Some(u64::MAX)),
+        (1_u64 << 63, 500, None), // The quotient is exactly u64::MAX + 1.
+    ] {
+        assert_eq!(
+            FeeRate::from_fee_and_vbytes(
+                Amount::from_koinu(koinu),
+                NonZeroU64::new(vbytes).unwrap()
+            ),
+            expected.map(FeeRate::from_koinu_per_kvb),
+        );
+    }
 }

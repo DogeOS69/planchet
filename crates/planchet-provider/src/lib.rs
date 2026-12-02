@@ -8,7 +8,9 @@ pub use client::{Client, ClientConfig};
 use planchet_primitives::{BlockHash, Network, Txid};
 pub use planchet_rpc_types as types;
 pub use planchet_transport as transport;
-pub use provider::{GetBlock, Provider, UtxoObservation, UtxoStatus, UtxoUnknown};
+pub use provider::{
+    GetBlock, Provider, TransactionStatus, UtxoObservation, UtxoStatus, UtxoUnknown,
+};
 use serde_json::value::RawValue;
 use std::fmt;
 pub use types::BlockId;

@@ -62,6 +62,10 @@ pub enum Error {
     InvalidBlock {
         reason: &'static str,
     },
+    /// Local wire decoding failed; no submission was attempted and no txid is claimed.
+    InvalidTransactionEncoding {
+        cause: planchet_consensus::DecodeError,
+    },
     BroadcastTxidMismatch {
         expected: Txid,
         actual: Txid,
@@ -115,6 +119,9 @@ impl fmt::Display for Error {
                 write!(f, "chain tip changed from {before} to {after}")
             }
             Self::InvalidBlock { reason } => write!(f, "block check failed: {reason}"),
+            Self::InvalidTransactionEncoding { cause } => {
+                write!(f, "invalid transaction encoding; not submitted: {cause}")
+            }
             Self::BroadcastTxidMismatch { expected, actual } => {
                 write!(f, "submitted {expected}, node returned {actual}")
             }
@@ -128,6 +135,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Transport(e) => Some(e),
+            Self::InvalidTransactionEncoding { cause } => Some(cause),
             Self::SubmissionUnknown { cause, .. } => Some(cause),
             _ => None,
         }

@@ -80,10 +80,25 @@ parsed directly, without an intermediate floating-point JSON value.
   mempool eviction remain Unknown. Parent/mempool RPC -5 is absence only over
   HTTP 2xx or 500; auth/gateway errors, other RPC codes and header failures propagate.
   A tip change fails the observation.
-- `broadcast`: hashes the exact submitted bytes locally, sends once, checks the
-  returned txid, and returns `SubmissionUnknown { txid, cause }` on an ambiguous
-  transport/response failure. A Core RPC rejection preserves the node's code.
-  Reconciliation and any later resubmission belong to the caller.
+- `broadcast`: follows Alloy's
+  [already-encoded submission boundary](https://docs.rs/alloy-provider/1.8.3/alloy_provider/trait.Provider.html#method.send_raw_transaction),
+  decodes the exact input with `TransactionIds::decode_exact`, and sends the
+  unchanged bytes once. Core acknowledges the stripped canonical **txid**, not
+  the witness hash; that local txid is retained in success, acknowledgement
+  mismatch, and `SubmissionUnknown { txid, cause }`. Core-supported all-empty
+  extended witness stacks are accepted at this input boundary even though strict
+  retained-byte canonical decoding rejects them. No witness activation or relay
+  support is inferred from wire decoding.
+  Malformed, unsupported or trailing-byte encodings fail locally as
+  `InvalidTransactionEncoding { cause }`, with no RPC and no claimed identity.
+  This is an explicit tightening from the old unchecked byte hash; there is no
+  legacy-hash fallback. Decode byte, script and count budgets come from the
+  supplied buffer length, so no new application-default size cap is imposed.
+  Structural identity checks do not validate signatures, amounts or relay policy:
+  decodable transactions still reach Core, and its structured RPC rejections
+  retain method, HTTP status, code, message and data (including policy details).
+  Ambiguous transport/response failures retain the canonical txid without a
+  retry. Reconciliation and any later resubmission belong to the caller.
 - Basic watch-wallet operations are isolated in `wallet.rs`, including complete
   capped `listunspent` and ordered per-request `importmulti` results. They mutate
   only when explicitly called. Wallet tests and DTOs are maintained separately.

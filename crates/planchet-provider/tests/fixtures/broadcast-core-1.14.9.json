@@ -1,0 +1,132 @@
+{
+  "fixture": "placement_native.node; fresh temporary -regtest -txindex=1 -connect=0 -listen=0",
+  "cases": [
+    {
+      "case": "funded-legacy",
+      "submitted_hex": "01000000010e0e73f47b68682e78d7efcba296c0d9ae2a8cb25d8f953d5e32d06971ecab3b0000000049483045022100dedf453c2a03cf131c5841e1a38dfb111ada64bd4ceb19abb101374e22edba760220534e2c23d051b6eb6d7e8162d24bc38e5f60d14abb3065041cfedeea286ff3fe01ffffffff01003f4782792d00001976a914cc2da041a7dd18109583a924fad200eac80d90ea88ac00000000",
+      "core_txid": "07a2c3cbc95b31604e8556926eec40e86bd1bc77998b8cdab6d501a7ecdecb78",
+      "core_wtxid": "07a2c3cbc95b31604e8556926eec40e86bd1bc77998b8cdab6d501a7ecdecb78",
+      "core_http_status": 200,
+      "core_reply": {
+        "result": "07a2c3cbc95b31604e8556926eec40e86bd1bc77998b8cdab6d501a7ecdecb78",
+        "error": null,
+        "id": 1
+      },
+      "provider_result": {
+        "attempts": 1,
+        "outcome": "ok",
+        "txid": "07a2c3cbc95b31604e8556926eec40e86bd1bc77998b8cdab6d501a7ecdecb78"
+      },
+      "forwarded_submissions": 1,
+      "in_mempool": true,
+      "mined_confirmations": 1
+    },
+    {
+      "case": "empty-stacks",
+      "submitted_hex": "010000000001010e7dde1f1ab958dec0f441a101a9223667832e5c9ecc048ed661ba12372f6a4800000000484730440220705ddfb017c6f30b953332b4a1f917b582b2fdb24bfdf533a75bc691fb80a60602204e6b7853783349b61f542e5788dd9c414a321b994a4796428b92c796ed2c8d1601ffffffff01003f4782792d00001976a91437c8b7e44f89056b4a7e04f7e0b85e5579c3223688ac0000000000",
+      "core_txid": "1291e7f7dfe5d1e6b731b9c6ac04df137e5fef958e4c5392b1e7ca1385dca754",
+      "core_wtxid": "1291e7f7dfe5d1e6b731b9c6ac04df137e5fef958e4c5392b1e7ca1385dca754",
+      "core_http_status": 200,
+      "core_reply": {
+        "result": "1291e7f7dfe5d1e6b731b9c6ac04df137e5fef958e4c5392b1e7ca1385dca754",
+        "error": null,
+        "id": 1
+      },
+      "provider_result": {
+        "attempts": 1,
+        "outcome": "ok",
+        "txid": "1291e7f7dfe5d1e6b731b9c6ac04df137e5fef958e4c5392b1e7ca1385dca754"
+      },
+      "forwarded_submissions": 1,
+      "in_mempool": true,
+      "mined_confirmations": 1
+    },
+    {
+      "case": "witness",
+      "submitted_hex": "010000000001011be99a67c60619dabf5023118039bcf4381e840f4d1c83cb4df9cffbbd21d7d200000000494830450221008e91a56e8125e8e4db3a5b51f63cc43b266058acc3f99aea26c14bd54a9d0ce502203af314e4511f5239ca955dd582aa96a3096f524cef1ab0993d3ba268a29b13a501ffffffff01003f4782792d00001976a914cd93fafe1d5709df5f51d2e896a807e0a2f4e27488ac0101aa00000000",
+      "core_txid": "481c4be916b3f1273f1559f9aedcd45a38d43e3379b66ca8d7278da19787fb77",
+      "core_wtxid": "8c69e671eab3b522a9e6c573965394d0395660e9e43344b65390c73ffa3e53ad",
+      "core_http_status": 500,
+      "core_reply": {
+        "result": null,
+        "error": {
+          "code": -26,
+          "message": "64: no-witness-yet"
+        },
+        "id": 1
+      },
+      "provider_result": {
+        "attempts": 1,
+        "code": -26,
+        "data": null,
+        "http_status": 500,
+        "message": "64: no-witness-yet",
+        "method": "sendrawtransaction",
+        "outcome": "rpc"
+      },
+      "forwarded_submissions": 1,
+      "native_relay": "rejected; decoding is not activation or relay evidence"
+    },
+    {
+      "case": "accepted-reply-lost",
+      "submitted_hex": "01000000011be99a67c60619dabf5023118039bcf4381e840f4d1c83cb4df9cffbbd21d7d2000000004847304402203e87c8d4aa93f29c592eb359202368beb31ea6b93a746921cedc9e4de448693702204e7861f23b37f112bb5260590d92e30626c815d8fb25242e2e74caa863a6cf4101ffffffff01003f4782792d00001976a914c07a6602feb0617ac33b7aee115d4f208e8af1d088ac00000000",
+      "core_txid": "e5147f66e30d39ee18179b11a0f1c9169808348ae0d27dc2907b525871c32526",
+      "core_wtxid": "e5147f66e30d39ee18179b11a0f1c9169808348ae0d27dc2907b525871c32526",
+      "core_http_status": 200,
+      "core_reply": {
+        "result": "e5147f66e30d39ee18179b11a0f1c9169808348ae0d27dc2907b525871c32526",
+        "error": null,
+        "id": 1
+      },
+      "provider_result": {
+        "attempts": 1,
+        "cause": "RPC transport I/O failed",
+        "outcome": "unknown",
+        "txid": "e5147f66e30d39ee18179b11a0f1c9169808348ae0d27dc2907b525871c32526"
+      },
+      "forwarded_submissions": 1,
+      "in_mempool": true,
+      "mined_confirmations": 1
+    },
+    {
+      "case": "accepted-wrong-ack",
+      "submitted_hex": "01000000011e752a125a851220554790d198e25224a92515566c12e848de61b07adb02c99b000000004948304502210080d1fec8f408af47cd7fe05cee616a373de9d3ce38480aa6c6934ea4bda6bc710220761429b52cebc9197731b1f603ea77e7d6f7803a4a8bf8f92d1f75aceb94ad2f01ffffffff01003f4782792d00001976a914635bd62ded793b017b6f8f8c78e6cbc552b1861788ac00000000",
+      "core_txid": "2a10411478ea16a2053bad6214245575e43eb40942ed7112a3198fadde23afda",
+      "core_wtxid": "2a10411478ea16a2053bad6214245575e43eb40942ed7112a3198fadde23afda",
+      "core_http_status": 200,
+      "core_reply": {
+        "result": "2a10411478ea16a2053bad6214245575e43eb40942ed7112a3198fadde23afda",
+        "error": null,
+        "id": 1
+      },
+      "provider_result": {
+        "actual": "0000000000000000000000000000000000000000000000000000000000000000",
+        "attempts": 1,
+        "expected": "2a10411478ea16a2053bad6214245575e43eb40942ed7112a3198fadde23afda",
+        "outcome": "mismatch"
+      },
+      "forwarded_submissions": 1,
+      "in_mempool": true,
+      "mined_confirmations": 1
+    }
+  ],
+  "version": 1140900,
+  "chain": "regtest",
+  "height": 111,
+  "bip9_softforks": {
+    "csv": {
+      "status": "defined",
+      "startTime": 0,
+      "timeout": 999999999999,
+      "since": 0
+    },
+    "segwit": {
+      "status": "defined",
+      "startTime": 0,
+      "timeout": 999999999999,
+      "since": 0
+    }
+  },
+  "final_height": 112,
+  "isolated_node_stopped": true
+}

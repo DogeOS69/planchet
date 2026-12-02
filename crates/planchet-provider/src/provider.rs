@@ -3,7 +3,7 @@ use crate::{
     types::{self, BlockVerbosity, RpcBlockHash, RpcTxid},
 };
 use planchet_consensus::{
-    BaseHeader, DecodeLimits, WireHeader,
+    BaseHeader, DecodeLimits, TransactionIds, WireHeader,
     script::{MAX_SCRIPT_SIZE, is_unspendable},
 };
 use planchet_primitives::{BlockHash, Network, OutPoint, Txid, sha256d};
@@ -543,9 +543,44 @@ impl<T: Transport> Provider<T> {
             Err(error) => Err(error),
         }
     }
-    /// Submit these exact signed bytes once. Caller owns reconciliation and any later retry.
+    /// Submit these exact signed bytes once, checking Core's canonical txid acknowledgement.
+    ///
+    /// Like Alloy's [`Provider::send_raw_transaction`](https://docs.rs/alloy-provider/1.8.3/alloy_provider/trait.Provider.html#method.send_raw_transaction),
+    /// this boundary sends an already encoded transaction without filling or signing it.
+    /// Unlike an unchecked raw-byte hash, the local ID excludes marker/flag and witness
+    /// data. Core-supported all-empty witness stacks retain their stripped txid too;
+    /// the original submitted bytes are never normalized or replaced.
+    ///
+    /// Exact input decoding uses only the supplied buffer length as its byte/count
+    /// budget, not the consensus decoder's application defaults. This establishes
+    /// wire identity, not signatures, amounts, relay policy or chain validity.
+    /// Caller owns reconciliation and any later retry; this method never retries.
+    ///
+    /// # Errors
+    ///
+    /// Malformed, unsupported or suffixed encodings return
+    /// [`Error::InvalidTransactionEncoding`] before any RPC, without inventing a txid.
+    /// A decodable input is sent once: success and [`Error::BroadcastTxidMismatch`]
+    /// use the local canonical txid, as does [`Error::SubmissionUnknown`] when
+    /// delivery or acknowledgement is uncertain. Structured node rejections retain
+    /// their code, message, data and HTTP status as [`Error::Rpc`].
     pub async fn broadcast(&self, signed_bytes: &[u8]) -> Result<Txid, Error> {
-        let txid = Txid::from_legacy_bytes(signed_bytes);
+        let len = signed_bytes.len();
+        let limits = DecodeLimits {
+            max_tx_bytes: len,
+            max_inputs: len,
+            max_outputs: len,
+            max_script_bytes: len,
+            max_witness_items: len,
+            max_witness_item_bytes: len,
+            max_witness_bytes: len,
+            ..DecodeLimits::default()
+        };
+        // Match Core's input identity semantics, including accepted all-empty
+        // extended stacks. Retained-byte canonicality is a different boundary.
+        let txid = TransactionIds::decode_exact(signed_bytes, limits)
+            .map_err(|cause| Error::InvalidTransactionEncoding { cause })?
+            .txid;
         match self
             .client
             .call::<_, RpcTxid>("sendrawtransaction", [encode_hex(signed_bytes)])

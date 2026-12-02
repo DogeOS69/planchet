@@ -457,3 +457,223 @@ async fn isolated_regtest_watch_import_read_and_rescan() {
     assert_eq!(rescan.blocks_scanned, 0);
     assert_eq!(rescan.before.txcount, rescan.after.txcount);
 }
+
+// Core 1.14.9 gettransaction shape, with independently Core-checked wire IDs.
+// See rpc-types/tests/fixtures/README.md for provenance and synthetic metadata.
+fn wallet_transaction() -> Value {
+    serde_json::from_str(include_str!(
+        "../../planchet-rpc-types/tests/fixtures/wallet-transaction.json"
+    ))
+    .unwrap()
+}
+
+fn assert_wallet_read(node: &Mock, txid: &str, watch: bool, limit: usize) {
+    let calls = node.calls.lock().unwrap();
+    assert_eq!(calls.len(), 1, "no fallback, scan, chain read or retry");
+    assert_eq!(calls[0].method, "gettransaction");
+    assert_eq!(calls[0].params, json!([txid, watch]));
+    assert_eq!(calls[0].limit, limit);
+}
+
+#[tokio::test]
+async fn wallet_transaction_owned_and_watch_only_preserve_native_observations() {
+    for watch in [false, true] {
+        let mut result = wallet_transaction();
+        if watch {
+            result["details"][0]["involvesWatchonly"] = json!(true);
+        }
+        let text = result.to_string();
+        let node = Mock::results(&[&text]);
+        let rpc = Provider::new(node.clone());
+        let txid = result["txid"].as_str().unwrap();
+        let tx = rpc
+            .get_wallet_transaction(txid.parse().unwrap(), watch)
+            .await
+            .unwrap();
+        assert_eq!(tx.txid.to_string(), txid);
+        assert_eq!(tx.confirmations, 3);
+        assert_eq!(tx.blockhash.unwrap().to_string(), result["blockhash"]);
+        assert_eq!(tx.blockindex, Some(1));
+        assert_eq!(tx.blocktime, Some(1_700_000_000));
+        assert_eq!(tx.time, 1_700_000_000);
+        assert_eq!(tx.timereceived, 1_700_000_000);
+        assert_eq!(tx.amount.koinu(), 1);
+        assert!(tx.fee.is_none());
+        assert_eq!(tx.hex, result["hex"]);
+        assert_eq!(tx.details[0].involves_watchonly, watch.then_some(true));
+        assert_eq!(tx.details[0].amount.koinu(), 1);
+        assert_eq!(tx.details[0].vout, Some(0));
+        assert_wallet_read(&node, txid, watch, 64 * 1024 * 1024);
+    }
+}
+
+#[tokio::test]
+async fn wallet_transaction_unconfirmed_conflicted_and_missing_block_fields_are_native() {
+    for confirmations in [0_i64, -2, i64::MIN, i64::MAX] {
+        let mut result = wallet_transaction();
+        for field in ["blockhash", "blockindex", "blocktime"] {
+            result.as_object_mut().unwrap().remove(field);
+        }
+        result["confirmations"] = json!(confirmations);
+        result["trusted"] = json!(false);
+        result["amount"] = json!(-0.00000001);
+        result["fee"] = json!(-0.01);
+        result["walletconflicts"] = json!([HASH]);
+        result["details"] = json!([{
+            "account":"", "category":"send", "amount":-0.00000001,
+            "fee":-0.01, "vout":0, "abandoned":true
+        }]);
+        let text = result.to_string();
+        let node = Mock::results(&[&text]);
+        let txid = result["txid"].as_str().unwrap();
+        let tx = Provider::new(node.clone())
+            .get_wallet_transaction(txid.parse().unwrap(), false)
+            .await
+            .unwrap();
+        assert_eq!(tx.confirmations, confirmations);
+        assert!(tx.blockhash.is_none());
+        assert!(tx.blockindex.is_none());
+        assert!(tx.blocktime.is_none());
+        assert_eq!(tx.trusted, Some(false));
+        assert_eq!(tx.amount.koinu(), -1);
+        assert_eq!(tx.fee.unwrap().koinu(), -1_000_000);
+        assert_eq!(tx.walletconflicts, vec![HASH.parse().unwrap()]);
+        assert_eq!(tx.details[0].abandoned, Some(true));
+        assert_wallet_read(&node, txid, false, 64 * 1024 * 1024);
+    }
+}
+
+#[tokio::test]
+async fn wallet_transaction_false_watch_parameter_and_empty_details_are_preserved() {
+    let mut result = wallet_transaction();
+    result["amount"] = json!(0);
+    result["details"] = json!([]);
+    let text = result.to_string();
+    let node = Mock::results(&[&text]);
+    let txid = result["txid"].as_str().unwrap();
+    let tx = Provider::new(node.clone())
+        .get_wallet_transaction(txid.parse().unwrap(), false)
+        .await
+        .unwrap();
+    assert_eq!(tx.amount.koinu(), 0);
+    assert!(tx.details.is_empty());
+    assert_wallet_read(&node, txid, false, 64 * 1024 * 1024);
+}
+
+#[tokio::test]
+async fn wallet_transaction_non_wallet_error_and_timeout_are_not_absence_or_retried() {
+    let txid = HASH.parse().unwrap();
+    let node = Mock::fault(-5, "Invalid or non-wallet transaction id");
+    match Provider::new(node.clone())
+        .get_wallet_transaction(txid, true)
+        .await
+    {
+        Err(Error::Rpc {
+            method,
+            code,
+            message,
+            data,
+            status,
+        }) => {
+            assert_eq!(method, "gettransaction");
+            assert_eq!(code, -5);
+            assert_eq!(message, "Invalid or non-wallet transaction id");
+            assert_eq!(data.unwrap().get(), r#"{"source":"node"}"#);
+            assert_eq!(status, 500);
+        }
+        other => panic!("unexpected {other:?}"),
+    }
+    assert_wallet_read(&node, HASH, true, 64 * 1024 * 1024);
+    let node = Mock::timeout();
+    assert!(matches!(
+        Provider::new(node.clone())
+            .get_wallet_transaction(txid, true)
+            .await,
+        Err(Error::Transport(transport::Error::Timeout))
+    ));
+    assert_wallet_read(&node, HASH, true, 64 * 1024 * 1024);
+}
+
+#[tokio::test]
+async fn wallet_transaction_checks_identity_and_canonical_bytes_without_extra_calls() {
+    let good = wallet_transaction();
+    let txid = good["txid"].as_str().unwrap();
+    let vectors = include_str!("../../planchet-consensus/tests/fixtures/wire-txids-vectors.txt");
+    for hex in [
+        "".into(),
+        "0".into(),
+        "gg".into(),
+        "é".into(),
+        format!("{}00", good["hex"].as_str().unwrap()),
+        // Canonical, decodable wire bytes of a different transaction.
+        good["hex"]
+            .as_str()
+            .unwrap()
+            .replacen("11111111", "33333333", 1),
+        // Core normalizes all-empty extended stacks; reject noncanonical bytes.
+        vectors
+            .lines()
+            .nth(2)
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap()
+            .into(),
+    ] {
+        let mut result = good.clone();
+        result["hex"] = json!(hex);
+        let text = result.to_string();
+        let node = Mock::results(&[&text]);
+        assert!(matches!(
+            Provider::new(node.clone()).get_wallet_transaction(txid.parse().unwrap(), true).await,
+            Err(Error::InvalidResponse { method, .. }) if method == "gettransaction"
+        ));
+        assert_wallet_read(&node, txid, true, 64 * 1024 * 1024);
+    }
+    let node = Mock::results(&[&good.to_string()]);
+    assert!(matches!(
+        Provider::new(node.clone()).get_wallet_transaction(HASH.parse().unwrap(), true).await,
+        Err(Error::InvalidResponse { method, reason })
+            if method == "gettransaction" && reason == "different transaction ID"
+    ));
+    assert_wallet_read(&node, HASH, true, 64 * 1024 * 1024);
+}
+
+#[tokio::test]
+async fn wallet_transaction_retains_canonical_witness_bytes_without_requiring_wtxid_field() {
+    let mut result = wallet_transaction();
+    let line = include_str!("../../planchet-consensus/tests/fixtures/wire-txids-vectors.txt")
+        .lines()
+        .nth(1)
+        .unwrap();
+    result["hex"] = json!(line.split_whitespace().nth(1).unwrap());
+    let node = Mock::results(&[&result.to_string()]);
+    let txid = result["txid"].as_str().unwrap();
+    let tx = Provider::new(node.clone())
+        .get_wallet_transaction(txid.parse().unwrap(), true)
+        .await
+        .unwrap();
+    assert_eq!(tx.hex, result["hex"]);
+    assert_wallet_read(&node, txid, true, 64 * 1024 * 1024);
+}
+
+#[tokio::test]
+async fn wallet_transaction_respects_configured_response_bound() {
+    let result = wallet_transaction();
+    let node = Mock::results(&[&result.to_string()]);
+    let rpc = Provider::from_client(Client::with_config(
+        node.clone(),
+        planchet_provider::ClientConfig {
+            max_response_bytes: 64,
+        },
+    ));
+    let txid = result["txid"].as_str().unwrap();
+    assert!(matches!(
+        rpc.get_wallet_transaction(txid.parse().unwrap(), true)
+            .await,
+        Err(Error::Transport(transport::Error::ResponseTooLarge {
+            limit: 64
+        }))
+    ));
+    assert_wallet_read(&node, txid, true, 64);
+}

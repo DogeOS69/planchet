@@ -31,6 +31,11 @@ pub enum Error {
     HttpStatus {
         status: u16,
     },
+    /// A non-success HTTP response carried Core's fixed work-queue exhaustion message.
+    WorkQueueFull {
+        method: String,
+        status: u16,
+    },
     InvalidResponse {
         method: String,
         reason: &'static str,
@@ -87,6 +92,9 @@ impl fmt::Display for Error {
                 ..
             } => write!(f, "{method}: Core error {code}: {message}"),
             Self::HttpStatus { status } => write!(f, "RPC HTTP status {status}"),
+            Self::WorkQueueFull { method, status } => {
+                write!(f, "{method}: Core RPC work queue is full (HTTP {status})")
+            }
             Self::InvalidResponse { method, reason } => write!(f, "{method}: {reason}"),
             Self::RequestIdExhausted => f.write_str("RPC request IDs exhausted"),
             Self::UnsupportedBlockVerbosity { verbosity, mode } => {

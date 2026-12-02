@@ -1025,6 +1025,7 @@ async fn rejects_wrong_missing_duplicate_and_malformed_envelopes() {
         r#"{"result":null,"error":{"code":"bad","message":"bad"},"id":$ID}"#,
         r#"{"result":"wrong type","error":null,"id":$ID}"#,
         "not json",
+        "Work queue depth exceeded",
     ] {
         let server = Server::start(vec![Step::body("getblockcount", json!([]), 200, body)]);
         assert!(
@@ -1041,6 +1042,9 @@ async fn rejects_wrong_missing_duplicate_and_malformed_envelopes() {
 async fn http_errors_without_envelopes_remain_http_errors() {
     for (status, body) in [
         (401, "Unauthorized"),
+        (500, "proxy: Work queue depth exceeded"),
+        (503, "Work queue depth exceeded: private details"),
+        (503, r#""Work queue depth exceeded""#),
         (500, r#"{"result":1,"error":null,"id":$ID}"#),
     ] {
         let server = Server::start(vec![Step::body("getblockcount", json!([]), status, body)]);
@@ -1049,6 +1053,45 @@ async fn http_errors_without_envelopes_remain_http_errors() {
         );
         server.finish();
     }
+}
+#[tokio::test]
+async fn work_queue_full_preserves_method_and_native_or_proxy_status() {
+    for (status, body) in [
+        (500, "Work queue depth exceeded"),
+        (503, "\tWork queue depth exceeded\r\n"),
+    ] {
+        let server = Server::start(vec![Step::body("getblockcount", json!([]), status, body)]);
+        assert!(matches!(
+            Client::new(transport(&server))
+                .call_with_response_limit::<_, u64>("getblockcount", json!([]), body.len()).await,
+            Err(Error::WorkQueueFull { method, status: actual }) if method == "getblockcount" && actual == status
+        ));
+        assert_eq!(server.finish().len(), 1);
+    }
+}
+#[tokio::test]
+async fn queue_marker_cannot_override_response_budget_or_rpc_fault() {
+    let body = "Work queue depth exceeded\n";
+    let server = Server::start(vec![
+        Step::body("getblockcount", json!([]), 500, body),
+        Step::body(
+            "getblockcount",
+            json!([]),
+            503,
+            r#"{"result":null,"error":{"code":-28,"message":"Work queue depth exceeded"},"id":$ID}"#,
+        ),
+    ]);
+    let client = Client::new(transport(&server));
+    assert!(matches!(
+        client.call_with_response_limit::<_, u64>("getblockcount", json!([]), body.len() - 1).await,
+        Err(Error::Transport(TransportError::ResponseTooLarge { limit })) if limit == body.len() - 1
+    ));
+    assert!(
+        matches!(client.call::<_, u64>("getblockcount", json!([])).await,
+            Err(Error::Rpc { status: 503, code: -28, message, .. }) if message == "Work queue depth exceeded"
+        )
+    );
+    assert_eq!(server.finish().len(), 2);
 }
 #[tokio::test]
 async fn real_null_exact_money_and_mempool_responses() {
@@ -1548,6 +1591,22 @@ async fn broadcast_timeout_is_unknown_and_no_replay_occurs() {
         matches!(error,Error::SubmissionUnknown{txid,cause} if txid.to_string()==TXID && matches!(*cause,Error::Transport(TransportError::Timeout)))
     );
     assert_eq!(server.join().unwrap(), 1);
+}
+#[tokio::test]
+async fn broadcast_queue_error_keeps_single_submission_and_canonical_txid() {
+    let bytes = &BLOCK[81..];
+    let server = Server::start(vec![Step::body(
+        "sendrawtransaction",
+        json!([hex(bytes)]),
+        503,
+        "Work queue depth exceeded",
+    )]);
+    assert!(matches!(
+        Provider::new(transport(&server)).broadcast(bytes).await,
+        Err(Error::SubmissionUnknown { txid, cause }) if txid.to_string() == TXID
+            && matches!(cause.as_ref(), Error::WorkQueueFull { method, status: 503 } if method == "sendrawtransaction")
+    ));
+    assert_eq!(server.finish().len(), 1);
 }
 #[tokio::test]
 async fn broadcast_reconciles_returned_txid_and_preserves_rejections() {

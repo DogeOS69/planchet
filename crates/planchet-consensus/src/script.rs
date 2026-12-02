@@ -23,6 +23,9 @@ pub const OP_CHECKSIG: u8 = 0xac;
 pub const OP_CHECKMULTISIG: u8 = 0xae;
 pub const OP_CHECKLOCKTIMEVERIFY: u8 = 0xb1;
 
+/// Dogecoin Core's maximum script size in bytes (`MAX_SCRIPT_SIZE`).
+pub const MAX_SCRIPT_SIZE: usize = 10_000;
+
 /// An instruction borrowed from the original bytes. Numeric opcodes remain `Op`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Instruction<'a> {
@@ -163,6 +166,15 @@ pub fn address_from_script_pubkey(script: &[u8], network: Network) -> Option<Add
 /// Tests the leading opcode only; no claim about relay policy or payload shape.
 pub fn is_op_return(script: &[u8]) -> bool {
     script.first() == Some(&OP_RETURN)
+}
+
+/// Dogecoin Core's `CScript::IsUnspendable`: starts with `OP_RETURN` or exceeds
+/// 10,000 bytes. Core excludes these outputs from its coins view.
+///
+/// This is not a script interpreter or relay-policy check. A false result does
+/// not establish spendability; a pushed `OP_RETURN` is not a leading opcode.
+pub fn is_unspendable(script: &[u8]) -> bool {
+    is_op_return(script) || script.len() > MAX_SCRIPT_SIZE
 }
 
 /// Exact `OP_m <pubkeys...> OP_n CHECKMULTISIG`, limited to 1 <= m <= n <= 16.
@@ -489,6 +501,18 @@ mod tests {
         assert_eq!(match_p2sh(&nonminimal), None);
         assert!(is_op_return(&[OP_RETURN, OP_PUSHDATA4]));
         assert!(!is_op_return(&[1, OP_RETURN]));
+    }
+
+    #[test]
+    fn unspendable_matches_core_coins_exclusion() {
+        assert!(is_unspendable(&[OP_RETURN]));
+        assert!(is_unspendable(&[OP_RETURN, OP_PUSHDATA4]));
+        assert!(!is_unspendable(&[]));
+        assert!(!is_unspendable(&[1, OP_RETURN]));
+        assert!(!is_unspendable(&[OP_PUSHDATA1, 1, OP_RETURN]));
+        assert!(!is_unspendable(&[OP_1, OP_RETURN]));
+        assert!(!is_unspendable(&[OP_1; 10_000]));
+        assert!(is_unspendable(&[OP_1; 10_001]));
     }
 
     #[test]

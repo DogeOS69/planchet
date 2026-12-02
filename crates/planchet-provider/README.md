@@ -66,12 +66,20 @@ parsed directly, without an intermediate floating-point JSON value.
   adapted to Core error semantics rather than an optional absence result.
   Existing `transaction_info`, `decode_transaction`, `raw_transaction` and their
   lightweight callers keep their contracts.
-- `utxo_status`: Unspent / Spent / Unknown, selected confirmed-only or mempool
+- `utxo_status`: Unspent / Unspendable / Spent / Unknown, selected confirmed-only or mempool
   view, and a best-tip bracket. Null requires a known parent and valid output
-  index before any spend inference. Confirmed parents require positive active
+  index before any spend inference. The selected output's validated `scriptPubKey.hex`
+  yields `Unspendable` for Core's coins exclusion rule: leading `OP_RETURN` or more
+  than 10,000 bytes. This is a script property, not evidence of a spend or parent
+  location; exactly 10,000 bytes and pushed `OP_RETURN` alone do not qualify.
+  Downstream exhaustive `UtxoStatus` matches must add an `Unspendable` arm.
+  Positive `gettxout` with such a script, or malformed selected script hex, is an error.
+  For other scripts, confirmed parents require positive active
   confirmations and a matching canonical hash at their reported block height.
   Missing txindex, unseen/pruned parents, stale parents, invalid indices and
-  mempool eviction remain Unknown. A tip change fails the observation.
+  mempool eviction remain Unknown. Parent/mempool RPC -5 is absence only over
+  HTTP 2xx or 500; auth/gateway errors, other RPC codes and header failures propagate.
+  A tip change fails the observation.
 - `broadcast`: hashes the exact submitted bytes locally, sends once, checks the
   returned txid, and returns `SubmissionUnknown { txid, cause }` on an ambiguous
   transport/response failure. A Core RPC rejection preserves the node's code.

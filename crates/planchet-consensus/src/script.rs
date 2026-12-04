@@ -128,6 +128,22 @@ pub fn match_p2pkh(script: &[u8]) -> Option<Hash160> {
     Some(Hash160::from_wire_bytes(script[3..23].try_into().ok()?))
 }
 
+/// Recognize only `PUSH33 <02|03 key> CHECKSIG` or `PUSH65 <04 key> CHECKSIG` and
+/// return the pushed key bytes.
+///
+/// Like [`match_multisig`], this checks SEC1 encoding shape only: curve validity is a
+/// separate check. Hybrid (`06`/`07`) keys, non-minimal pushes and trailing bytes return
+/// `None`. Recognizing the template does not establish spendability.
+pub fn match_p2pk(script: &[u8]) -> Option<&[u8]> {
+    let (&push, rest) = script.split_first()?;
+    let (&last, key) = rest.split_last()?;
+    (last == OP_CHECKSIG
+        && usize::from(push) == key.len()
+        && matches!(push, 33 | 65)
+        && pubkey_shape(key))
+    .then_some(key)
+}
+
 pub fn p2pkh_script(hash: Hash160) -> [u8; 25] {
     let mut script = [0; 25];
     script[..3].copy_from_slice(&[OP_DUP, OP_HASH160, 20]);
@@ -456,6 +472,45 @@ mod tests {
             }))
         );
         assert_eq!(cursor.next(), None);
+    }
+
+    #[test]
+    fn p2pk_template_is_exact_and_shape_checked() {
+        let compressed: [u8; 33] = core::array::from_fn(|i| if i == 0 { 2 } else { 0x11 });
+        let uncompressed: [u8; 65] = core::array::from_fn(|i| if i == 0 { 4 } else { 0x22 });
+        let script = |push: &[u8]| {
+            let mut s = Vec::from([u8::try_from(push.len()).unwrap()]);
+            s.extend_from_slice(push);
+            s.push(OP_CHECKSIG);
+            s
+        };
+        assert_eq!(match_p2pk(&script(&compressed)), Some(&compressed[..]));
+        assert_eq!(match_p2pk(&script(&uncompressed)), Some(&uncompressed[..]));
+        // Dogecoin mainnet block 1 coinbase output: a P2PK with a compressed key.
+        let block1_key: [u8; 33] = [
+            0x03, 0x38, 0xbf, 0x57, 0xd5, 0x1a, 0x50, 0x18, 0x4c, 0xf5, 0xef, 0x0d, 0xc4, 0x2e,
+            0xcd, 0x51, 0x9f, 0xb1, 0x9e, 0x24, 0x57, 0x4c, 0x05, 0x76, 0x20, 0x26, 0x2c, 0xc1,
+            0xdf, 0x94, 0xda, 0x2a, 0xe5,
+        ];
+        assert_eq!(match_p2pk(&script(&block1_key)), Some(&block1_key[..]));
+        let mut hybrid = uncompressed;
+        hybrid[0] = 6;
+        assert_eq!(match_p2pk(&script(&hybrid)), None);
+        let mut bad_prefix = compressed;
+        bad_prefix[0] = 4;
+        assert_eq!(match_p2pk(&script(&bad_prefix)), None);
+        let mut nonminimal = Vec::from([OP_PUSHDATA1, 33]);
+        nonminimal.extend_from_slice(&compressed);
+        nonminimal.push(OP_CHECKSIG);
+        assert_eq!(match_p2pk(&nonminimal), None);
+        let mut trailing = script(&compressed);
+        trailing.push(OP_CHECKSIG);
+        assert_eq!(match_p2pk(&trailing), None);
+        let mut wrong_op = script(&compressed);
+        *wrong_op.last_mut().unwrap() = OP_CHECKMULTISIG;
+        assert_eq!(match_p2pk(&wrong_op), None);
+        assert_eq!(match_p2pk(&[]), None);
+        assert_eq!(match_p2pk(&[OP_CHECKSIG]), None);
     }
 
     #[test]

@@ -91,6 +91,17 @@ fn reading_does_not_register_and_exactly_one_concurrent_install_succeeds() {
             key,
             planchet_crypto::K256VerifyingKey::from_sec1_bytes(&compressed).unwrap()
         );
+        assert_eq!(key.to_compressed_sec1(), compressed);
+        // -G has odd y, so its canonical form takes the 03 prefix.
+        let neg_uncompressed = hex!(
+            "0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798b7c52588d95c3b9aa25b0403f1eef75702e84bb7597aabe663b82f6f04ef2777"
+        );
+        assert_eq!(
+            planchet_crypto::K256VerifyingKey::from_sec1_bytes(&neg_uncompressed)
+                .unwrap()
+                .to_compressed_sec1(),
+            hex!("0379be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")
+        );
         key
     };
     #[cfg(feature = "p256")]
@@ -104,6 +115,7 @@ fn reading_does_not_register_and_exactly_one_concurrent_install_succeeds() {
             key,
             planchet_crypto::P256VerifyingKey::from_sec1_bytes(&compressed).unwrap()
         );
+        assert_eq!(key.to_compressed_sec1(), compressed);
         key
     };
     // Ordinary use must not reserve the install slot for the software default.

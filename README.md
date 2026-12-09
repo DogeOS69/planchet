@@ -56,6 +56,11 @@ identify a unique chain. Network metadata follows
 including the distinct testnet (`f1`) and regtest (`ef`) WIF versions. WIF
 encoding/private-key storage is not part of primitives.
 
+`consensus::script::match_p2pk` recognizes exact minimal P2PK scripts with
+compressed, uncompressed, or parity-consistent 65-byte hybrid (`06/07`) keys.
+It preserves the original key bytes and checks encoding shape without curve
+validation, like the multisig template helpers.
+
 `Amount::from_doge_str` follows the existing DogeOS amount conversion semantics:
 effective fractional scale must be at most eight, **including redundant zeroes**.
 Thus `1.000000000` and `0e-9` fail, while `1.000000000e1` succeeds. The exponent
@@ -128,8 +133,9 @@ Both low and high S are mathematically valid at this layer. PSBT and signer
 callers retain their existing strict DER, historical-signature and low-S policy.
 `K256VerifyingKey` / `P256VerifyingKey` retain validated SEC1 keys and route
 verification through the active provider. `to_compressed_sec1()` returns the
-canonical 33-byte encoding, identical for compressed and uncompressed input. Local private-key signing uses
-RustCrypto; provider installation does not change signing or DER/low-S policy.
+canonical 33-byte encoding, identical for compressed and uncompressed input,
+including parity-consistent hybrid input for secp256k1. Local private-key signing
+uses RustCrypto; provider installation does not change signing or DER/low-S policy.
 
 ### Application crypto providers
 

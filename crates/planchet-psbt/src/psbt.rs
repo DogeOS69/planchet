@@ -207,6 +207,10 @@ enum Context {
 }
 
 fn valid_public_key(key: &[u8]) -> Result<K256VerifyingKey, Error> {
+    // BIP174/signing inputs keep their compressed/uncompressed-only contract.
+    if !matches!((key.len(), key.first()), (33, Some(2 | 3)) | (65, Some(4))) {
+        return Err(Error::InvalidPublicKey);
+    }
     K256VerifyingKey::from_sec1_bytes(key).map_err(|_| Error::InvalidPublicKey)
 }
 

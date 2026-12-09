@@ -70,3 +70,32 @@ fn rejects_malformed_off_curve_and_hybrid_keys() {
     out_of_field[0] = 2;
     assert!(PublicKey::from_sec1_bytes(&out_of_field).is_err());
 }
+
+#[test]
+fn rejects_valid_hybrid_keys_while_preserving_canonical_encodings() {
+    let mut key = hex(
+        "0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8",
+    );
+    for prefix in [6, 7] {
+        if prefix == 7 {
+            key[33..].copy_from_slice(&hex(
+                "b7c52588d95c3b9aa25b0403f1eef75702e84bb7597aabe663b82f6f04ef2777",
+            ));
+        }
+        key[0] = 4;
+        let uncompressed = PublicKey::from_sec1_bytes(&key).unwrap();
+        assert_eq!(uncompressed.as_bytes(), key);
+        let mut compressed = key[..33].to_vec();
+        compressed[0] = prefix - 4;
+        assert_eq!(
+            PublicKey::from_sec1_bytes(&compressed).unwrap().as_bytes(),
+            compressed
+        );
+        key[0] = prefix;
+        assert_eq!(planchet_crypto::validate_k256_public_key(&key), Ok(()));
+        assert_eq!(
+            PublicKey::from_sec1_bytes(&key),
+            Err(Error::InvalidPublicKey)
+        );
+    }
+}

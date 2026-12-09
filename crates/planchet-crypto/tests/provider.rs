@@ -47,6 +47,10 @@ fn reading_does_not_register_and_exactly_one_concurrent_install_succeeds() {
         }
         #[cfg(feature = "k256")]
         fn validate_k256_public_key(&self, key: &[u8]) -> Result<(), planchet_crypto::VerifyError> {
+            assert!(matches!(
+                (key.len(), key.first()),
+                (33, Some(2 | 3)) | (65, Some(4))
+            ));
             K_VALIDATE.fetch_add(1, Ordering::Relaxed);
             SoftwareCrypto.validate_k256_public_key(key)
         }
@@ -57,6 +61,10 @@ fn reading_does_not_register_and_exactly_one_concurrent_install_succeeds() {
             digest: &[u8; 32],
             sig: &[u8; 64],
         ) -> Result<(), planchet_crypto::VerifyError> {
+            assert!(matches!(
+                (key.len(), key.first()),
+                (33, Some(2 | 3)) | (65, Some(4))
+            ));
             K_VERIFY.fetch_add(1, Ordering::Relaxed);
             SoftwareCrypto.verify_k256_prehash(key, digest, sig)
         }
@@ -165,6 +173,54 @@ fn reading_does_not_register_and_exactly_one_concurrent_install_succeeds() {
         );
         assert_eq!(K_VALIDATE.load(Ordering::Relaxed), 1);
         assert_eq!(K_VERIFY.load(Ordering::Relaxed), 1);
+
+        let mut hybrid = hex!(
+            "0679be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8"
+        );
+        let mut signature = [0; 64];
+        signature[..32].copy_from_slice(&hybrid[1..33]);
+        signature[32..].copy_from_slice(&hybrid[1..33]);
+        for prefix in [6, 7] {
+            if prefix == 7 {
+                hybrid[33..].copy_from_slice(&hex!(
+                    "b7c52588d95c3b9aa25b0403f1eef75702e84bb7597aabe663b82f6f04ef2777"
+                ));
+            }
+            hybrid[0] = prefix;
+            let validations = K_VALIDATE.load(Ordering::Relaxed);
+            let verifications = K_VERIFY.load(Ordering::Relaxed);
+            assert_eq!(planchet_crypto::validate_k256_public_key(&hybrid), Ok(()));
+            assert_eq!(
+                planchet_crypto::verify_k256_prehash(&hybrid, &[0; 32], &signature),
+                Ok(())
+            );
+            let cached = planchet_crypto::K256VerifyingKey::from_sec1_bytes(&hybrid).unwrap();
+            assert_eq!(cached.verify_prehash(&[0; 32], &signature), Ok(()));
+            hybrid[0] = 4;
+            assert_eq!(
+                cached,
+                planchet_crypto::K256VerifyingKey::from_sec1_bytes(&hybrid).unwrap()
+            );
+            assert_eq!(K_VALIDATE.load(Ordering::Relaxed), validations + 3);
+            assert_eq!(K_VERIFY.load(Ordering::Relaxed), verifications + 2);
+
+            // Wrong hybrid parity must fail before calling either provider method.
+            hybrid[0] = prefix ^ 1;
+            assert_eq!(
+                planchet_crypto::validate_k256_public_key(&hybrid),
+                Err(planchet_crypto::VerifyError::InvalidPublicKey)
+            );
+            assert_eq!(
+                planchet_crypto::verify_k256_prehash(&hybrid, &[0; 32], &signature),
+                Err(planchet_crypto::VerifyError::InvalidPublicKey)
+            );
+            assert_eq!(
+                planchet_crypto::K256VerifyingKey::from_sec1_bytes(&hybrid),
+                Err(planchet_crypto::VerifyError::InvalidPublicKey)
+            );
+            assert_eq!(K_VALIDATE.load(Ordering::Relaxed), validations + 3);
+            assert_eq!(K_VERIFY.load(Ordering::Relaxed), verifications + 2);
+        }
     }
     #[cfg(feature = "p256")]
     {

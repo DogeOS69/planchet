@@ -14,6 +14,7 @@ const PREHASH: [u8; 32] = hex!("ba7816bf8f01cfea414140de5dae2223b00361a396177a9c
 struct Vector {
     verify: Verify,
     verify_cached: Verify,
+    verify_software: Verify,
     key: [u8; 65],
     signature: [u8; 64],
     high_s: [u8; 32],
@@ -25,7 +26,7 @@ struct Vector {
 }
 
 fn exercise(v: Vector) {
-    for verify in [v.verify, v.verify_cached] {
+    for verify in [v.verify, v.verify_cached, v.verify_software] {
         exercise_with(&v, verify);
     }
 }
@@ -135,6 +136,10 @@ fn k256_compact_contract() {
             planchet_crypto::K256VerifyingKey::from_sec1_bytes(key)?
                 .verify_prehash(digest, signature)
         },
+        verify_software: |key, digest, signature| {
+            use planchet_crypto::CryptoProvider;
+            planchet_crypto::SoftwareCrypto.verify_k256_prehash(key, digest, signature)
+        },
         key: hex!(
             "0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8"
         ),
@@ -160,6 +165,10 @@ fn p256_compact_contract() {
             planchet_crypto::P256VerifyingKey::from_sec1_bytes(key)?
                 .verify_prehash(digest, signature)
         },
+        verify_software: |key, digest, signature| {
+            use planchet_crypto::CryptoProvider;
+            planchet_crypto::SoftwareCrypto.verify_p256_prehash(key, digest, signature)
+        },
         key: hex!(
             "046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
         ),
@@ -174,6 +183,145 @@ fn p256_compact_contract() {
         // x=1 gives 1-3+b, a nonsquare in the P-256 base field.
         nonresidue_x: hex!("0000000000000000000000000000000000000000000000000000000000000001"),
     });
+}
+
+#[cfg(feature = "k256")]
+#[test]
+fn k256_hybrid_keys_validate_and_verify_both_parities() {
+    use planchet_crypto::{
+        CryptoProvider, K256VerifyingKey, SoftwareCrypto, validate_k256_public_key,
+        verify_k256_prehash,
+    };
+
+    // Q = +/-G, z = 0, r = s = G.x: verification recovers +/-G, respectively.
+    let mut uncompressed = hex!(
+        "0479be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8"
+    );
+    let mut signature = [0; 64];
+    signature[..32].copy_from_slice(&uncompressed[1..33]);
+    signature[32..].copy_from_slice(&uncompressed[1..33]);
+    let modulus = hex!("fffffffffffffffffffffffffffffffffffffffffffffffffffffffefffffc2f");
+
+    let verify_cached: Verify = |key, digest, signature| {
+        K256VerifyingKey::from_sec1_bytes(key)?.verify_prehash(digest, signature)
+    };
+    let verify_software: Verify =
+        |key, digest, signature| SoftwareCrypto.verify_k256_prehash(key, digest, signature);
+    for prefix in [6, 7] {
+        if prefix == 7 {
+            uncompressed[33..].copy_from_slice(&hex!(
+                "b7c52588d95c3b9aa25b0403f1eef75702e84bb7597aabe663b82f6f04ef2777"
+            ));
+        }
+        let mut hybrid = uncompressed;
+        hybrid[0] = prefix;
+        let original = hybrid;
+        let mut compressed = [0; 33];
+        compressed[0] = prefix - 4;
+        compressed[1..].copy_from_slice(&hybrid[1..33]);
+        let expected = K256VerifyingKey::from_sec1_bytes(&uncompressed).unwrap();
+        let hybrid_key = K256VerifyingKey::from_sec1_bytes(&hybrid).unwrap();
+        assert_eq!(hybrid_key, expected);
+        assert_eq!(hybrid_key.to_compressed_sec1(), compressed);
+        assert_eq!(expected.to_compressed_sec1(), compressed);
+        assert_eq!(
+            K256VerifyingKey::from_sec1_bytes(&compressed).unwrap(),
+            expected
+        );
+
+        let mut wrong_parity = hybrid;
+        wrong_parity[0] ^= 1;
+        let mut off_curve = hybrid;
+        off_curve[1..].fill(0);
+        off_curve[64] = prefix & 1;
+        let mut long = [0; 66];
+        long[..65].copy_from_slice(&hybrid);
+        let mut invalid = vec![
+            wrong_parity.to_vec(),
+            off_curve.to_vec(),
+            hybrid[..64].to_vec(),
+            hybrid[..33].to_vec(),
+            hybrid[..1].to_vec(),
+            long.to_vec(),
+        ];
+        for offset in [1, 33] {
+            for coordinate in [modulus, [0xff; 32]] {
+                let mut key = hybrid;
+                key[offset..offset + 32].copy_from_slice(&coordinate);
+                key[0] = 6 | (key[64] & 1);
+                invalid.push(key.to_vec());
+            }
+        }
+
+        for validate in [
+            validate_k256_public_key as fn(&[u8]) -> Result<(), VerifyError>,
+            |key| SoftwareCrypto.validate_k256_public_key(key),
+        ] {
+            for key in [&hybrid[..], &compressed[..], &uncompressed[..]] {
+                assert_eq!(validate(key), Ok(()));
+            }
+            for key in &invalid {
+                assert_eq!(validate(key), Err(VerifyError::InvalidPublicKey));
+                assert_eq!(
+                    K256VerifyingKey::from_sec1_bytes(key),
+                    Err(VerifyError::InvalidPublicKey)
+                );
+            }
+        }
+        for verify in [verify_k256_prehash, verify_cached, verify_software] {
+            assert_eq!(verify(&hybrid, &[0; 32], &signature), Ok(()));
+            assert_eq!(
+                verify(&hybrid, &PREHASH, &signature),
+                Err(VerifyError::InvalidSignature)
+            );
+            for key in &invalid {
+                // Invalid keys take precedence even with an invalid signature.
+                assert_eq!(
+                    verify(key, &[0; 32], &[0; 64]),
+                    Err(VerifyError::InvalidPublicKey)
+                );
+            }
+        }
+        assert_eq!(hybrid, original);
+    }
+}
+
+#[cfg(feature = "p256")]
+#[test]
+fn p256_rejects_valid_hybrid_points() {
+    use planchet_crypto::{CryptoProvider, P256VerifyingKey, SoftwareCrypto};
+    let mut key = hex!(
+        "076b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
+    );
+    for y in [
+        hex!("4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"),
+        hex!("b01cbd1c01e58065711814b583f061e9d431cca994cea1313449bf97c840ae0a"),
+    ] {
+        key[33..].copy_from_slice(&y);
+        key[0] = 6 | (key[64] & 1);
+        assert_eq!(
+            planchet_crypto::validate_p256_public_key(&key),
+            Err(VerifyError::InvalidPublicKey)
+        );
+        assert_eq!(
+            SoftwareCrypto.validate_p256_public_key(&key),
+            Err(VerifyError::InvalidPublicKey)
+        );
+        assert_eq!(
+            P256VerifyingKey::from_sec1_bytes(&key),
+            Err(VerifyError::InvalidPublicKey)
+        );
+        assert_eq!(
+            planchet_crypto::verify_p256_prehash(&key, &[0; 32], &[0; 64]),
+            Err(VerifyError::InvalidPublicKey)
+        );
+        assert_eq!(
+            SoftwareCrypto.verify_p256_prehash(&key, &[0; 32], &[0; 64]),
+            Err(VerifyError::InvalidPublicKey)
+        );
+        key[0] = 4;
+        assert_eq!(planchet_crypto::validate_p256_public_key(&key), Ok(()));
+    }
 }
 
 #[cfg(feature = "p256")]

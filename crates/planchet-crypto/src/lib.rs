@@ -7,8 +7,10 @@
 //!
 //! ECDSA takes an explicit 32-byte prehash and compact big-endian `r || s`.
 //! Both S forms are accepted. DER decoding, hashing messages before verification,
-//! signing and low-S policy belong to the caller. Only canonical, non-identity
-//! compressed (33-byte) and uncompressed (65-byte) SEC1 keys are accepted.
+//! signing and low-S policy belong to the caller. Keys must be non-identity curve
+//! points with canonical coordinates. Both curves accept compressed (33-byte)
+//! and uncompressed (65-byte) SEC1 keys; secp256k1 also accepts parity-consistent
+//! hybrid (65-byte, 06/07) keys, normalized to uncompressed before provider calls.
 #![no_std]
 #![forbid(unsafe_code)]
 
@@ -40,6 +42,8 @@ impl core::error::Error for VerifyError {}
 /// methods follow their algorithm feature; registration enables no algorithms.
 /// An adapter's feature for each override must enable the matching crate feature.
 /// Additional algorithms unified by a downstream consumer use these defaults.
+/// Public key APIs dispatch only compressed or uncompressed SEC1 encodings:
+/// secp256k1 hybrid inputs are parity-checked and normalized before dispatch.
 pub trait CryptoProvider: Sync {
     /// A single SHA-256 digest, in raw digest order.
     fn sha256(&self, input: &[u8]) -> [u8; 32] {
@@ -63,12 +67,14 @@ pub trait CryptoProvider: Sync {
     }
 
     /// Validate a canonical, non-identity SEC1 secp256k1 public key.
+    /// The software default also accepts parity-consistent hybrid encodings.
     #[cfg(feature = "k256")]
     fn validate_k256_public_key(&self, sec1_key: &[u8]) -> Result<(), VerifyError> {
         software_k256_key(sec1_key).map(|_| ())
     }
 
     /// Verify compact secp256k1 ECDSA without hashing `prehash`. Accept both S forms.
+    /// The software default also accepts parity-consistent hybrid encodings.
     #[cfg(feature = "k256")]
     fn verify_k256_prehash(
         &self,
@@ -185,23 +191,30 @@ mod registry {
 }
 
 #[cfg(any(feature = "k256", feature = "p256"))]
-fn validate_sec1_encoding(bytes: &[u8]) -> Result<(), VerifyError> {
-    if matches!(
-        (bytes.len(), bytes.first()),
-        (33, Some(2 | 3)) | (65, Some(4))
-    ) {
-        Ok(())
-    } else {
-        Err(VerifyError::InvalidPublicKey)
+fn normalize_sec1_encoding<'a>(
+    bytes: &'a [u8],
+    uncompressed: &'a mut [u8; 65],
+    allow_hybrid: bool,
+) -> Result<&'a [u8], VerifyError> {
+    match (bytes.len(), bytes.first()) {
+        (33, Some(2 | 3)) | (65, Some(4)) => Ok(bytes),
+        (65, Some(6 | 7)) if allow_hybrid && bytes[0] & 1 == bytes[64] & 1 => {
+            // Keep curve, coordinate-range and identity validation in the provider.
+            uncompressed.copy_from_slice(bytes);
+            uncompressed[0] = 4;
+            Ok(uncompressed)
+        }
+        _ => Err(VerifyError::InvalidPublicKey),
     }
 }
 
 macro_rules! verifier {
     ($feature:literal, $backend:ident, $key:ident, $validate:ident, $verify:ident,
-     $software_key:ident, $software_verify:ident, $normalize:expr) => {
+     $software_key:ident, $software_verify:ident, $hybrid:expr, $normalize:expr) => {
         #[cfg(feature = $feature)]
         fn $software_key(bytes: &[u8]) -> Result<$backend::ecdsa::VerifyingKey, VerifyError> {
-            validate_sec1_encoding(bytes)?;
+            let mut uncompressed = [0; 65];
+            let bytes = normalize_sec1_encoding(bytes, &mut uncompressed, $hybrid)?;
             $backend::ecdsa::VerifyingKey::from_sec1_bytes(bytes)
                 .map_err(|_| VerifyError::InvalidPublicKey)
         }
@@ -276,21 +289,25 @@ macro_rules! verifier {
         }
 
         #[cfg(feature = $feature)]
-        /// Validate a canonical, non-identity SEC1 public key through the provider.
+        /// Validate a non-identity curve point with canonical SEC1 coordinates.
+        /// secp256k1 additionally accepts parity-consistent hybrid encodings.
         pub fn $validate(sec1_key: &[u8]) -> Result<(), VerifyError> {
-            validate_sec1_encoding(sec1_key)?;
+            let mut uncompressed = [0; 65];
+            let sec1_key = normalize_sec1_encoding(sec1_key, &mut uncompressed, $hybrid)?;
             crypto_provider().$validate(sec1_key)
         }
 
         #[cfg(feature = $feature)]
         /// Verify SEC1 ECDSA with an explicit prehash and compact signature.
         /// Both S forms are accepted. No hashing, DER or policy processing occurs.
+        /// secp256k1 additionally accepts parity-consistent hybrid encodings.
         pub fn $verify(
             sec1_key: &[u8],
             prehash: &[u8; 32],
             compact_signature: &[u8; 64],
         ) -> Result<(), VerifyError> {
-            validate_sec1_encoding(sec1_key)?;
+            let mut uncompressed = [0; 65];
+            let sec1_key = normalize_sec1_encoding(sec1_key, &mut uncompressed, $hybrid)?;
             crypto_provider().$verify(sec1_key, prehash, compact_signature)
         }
     };
@@ -304,6 +321,7 @@ verifier!(
     verify_k256_prehash,
     software_k256_key,
     software_verify_k256,
+    true,
     true
 );
 verifier!(
@@ -314,5 +332,6 @@ verifier!(
     verify_p256_prehash,
     software_p256_key,
     software_verify_p256,
+    false,
     false
 );

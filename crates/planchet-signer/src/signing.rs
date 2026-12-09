@@ -48,6 +48,13 @@ pub struct PublicKey {
 }
 impl PublicKey {
     pub fn from_sec1_bytes(bytes: &[u8]) -> Result<Self, Error> {
+        // Signing policy is narrower than historical crypto key parsing.
+        if !matches!(
+            (bytes.len(), bytes.first()),
+            (33, Some(2 | 3)) | (65, Some(4))
+        ) {
+            return Err(Error::InvalidPublicKey);
+        }
         validate_k256_public_key(bytes).map_err(|_| Error::InvalidPublicKey)?;
         Ok(Self {
             bytes: bytes.into(),

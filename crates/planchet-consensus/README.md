@@ -159,6 +159,18 @@ fn inspect(raw_block: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
   the minimum bytes required before iteration. `DecodeLimits::default()` is an
   application profile, not a declaration of Dogecoin consensus limits.
 
+## P2PK and multisig script templates
+
+`script::match_p2pk`, `script::match_multisig`, and the allocating
+`script::multisig_script` builder accept compressed (`02/03`, 33-byte),
+uncompressed (`04`, 65-byte), and historical hybrid (`06/07`, 65-byte) public-key
+shapes. Hybrid prefixes must agree with the low bit of the final Y byte. These are encoding-shape checks only: off-curve and
+out-of-field coordinates are not rejected here. Keys retain their original
+bytes and order; no curve validation, Script execution, or relay policy is
+implied. P2PK matching requires an exact minimal key push followed by `CHECKSIG`,
+rejects trailing bytes, and returns the original borrowed key bytes unchanged.
+Signer and PSBT public-key inputs remain compressed/uncompressed only.
+
 ## Headers, AuxPoW, and Merkle roots
 
 `BaseHeader` has public native fields: `version`, `prev_blockhash`,

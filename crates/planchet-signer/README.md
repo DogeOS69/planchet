@@ -25,6 +25,8 @@ provider. See the facade README for `CryptoProvider` and one-time installation.
 encodings remain distinct for equality and P2PKH. Construction validates the
 key; every verification uses the currently installed provider, including for
 keys constructed before installation and keys derived by `LocalSigner`.
+Only compressed/uncompressed encodings are accepted; historical hybrid keys
+remain rejected even though the underlying crypto parser supports them.
 
 `SignRequest::p2pkh` validates the exact template/key, all explicit trusted
 prevouts and payment budget before computing the legacy digest. Its fields are

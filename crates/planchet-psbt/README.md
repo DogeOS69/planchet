@@ -19,6 +19,9 @@ installation.
 uses the common canonical CompactSize decoder, rejects duplicate keys, enforces
 map counts from the unsigned transaction, and checks BIP174 v0 typed keys.
 It delegates unsigned decoding to consensus's explicit no-witness parser.
+Typed public-key fields and signing/finalization inputs accept only validated
+compressed/uncompressed SEC1 keys. Historical hybrid keys remain rejected even
+though the underlying crypto parser and consensus multisig templates support them.
 Zero-input unsigned PSBTs are structurally supported; payment operations reject
 them. Unsupported script/witness/extension values remain opaque.
 

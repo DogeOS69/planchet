@@ -1,6 +1,6 @@
 #![cfg(feature = "alloc")]
 use planchet_consensus::transaction::{Transaction, TxIn, TxOut};
-use planchet_primitives::{OutPoint, Txid};
+use planchet_primitives::{Hash160, OutPoint, Txid, hash160};
 use planchet_psbt::{Error, PsbtLimits, PsbtV0};
 
 fn psbt() -> PsbtV0 {
@@ -18,6 +18,102 @@ fn psbt() -> PsbtV0 {
         lock_time: 0,
     })
     .unwrap()
+}
+
+#[test]
+fn typed_keys_and_sign_requests_reject_valid_hybrid_encodings() {
+    use planchet_consensus::{
+        script::p2pkh_script,
+        sighash::SighashType,
+        transaction::{PaymentBudget, Prevout},
+    };
+
+    // Decode +/-G from canonical compressed encodings, independently of Planchet.
+    let x: Vec<u8> = "79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798"
+        .as_bytes()
+        .chunks_exact(2)
+        .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
+        .collect();
+    for prefix in [2, 3] {
+        let mut compressed = vec![prefix];
+        compressed.extend_from_slice(&x);
+        let point = k256::ecdsa::VerifyingKey::from_sec1_bytes(&compressed).unwrap();
+        let uncompressed = point.to_encoded_point(false);
+        let mut hybrid = uncompressed.as_bytes().to_vec();
+        hybrid[0] = prefix + 4;
+        assert_eq!(planchet_crypto::validate_k256_public_key(&hybrid), Ok(()));
+
+        // Input partial signatures and input/output derivations all stay strict.
+        for (output, kind) in [(false, 2), (false, 6), (true, 2)] {
+            for canonical in [&compressed[..], uncompressed.as_bytes()] {
+                let mut document = psbt();
+                let mut key = vec![kind];
+                key.extend_from_slice(canonical);
+                if output {
+                    document.insert_output(0, key, vec![0; 4]).unwrap();
+                } else {
+                    document.insert_input(0, key, vec![0; 4]).unwrap();
+                }
+                let bytes = document.encode();
+                assert_eq!(
+                    PsbtV0::decode(&bytes, PsbtLimits::default()).unwrap(),
+                    document
+                );
+            }
+
+            let mut document = psbt();
+            let original = document.encode();
+            let mut key = vec![kind];
+            key.extend_from_slice(&hybrid);
+            let result = if output {
+                document.insert_output(0, key.clone(), vec![0; 4])
+            } else {
+                document.insert_input(0, key.clone(), vec![0; 4])
+            };
+            assert_eq!(result, Err(Error::InvalidPublicKey));
+            assert_eq!(document.encode(), original);
+
+            // Exercise decoding too by changing an accepted key's prefix in-place.
+            key[1] = 4;
+            if output {
+                document.insert_output(0, key.clone(), vec![0; 4]).unwrap();
+            } else {
+                document.insert_input(0, key.clone(), vec![0; 4]).unwrap();
+            }
+            let mut bytes = document.encode();
+            let offset = bytes
+                .windows(key.len())
+                .position(|part| part == key)
+                .unwrap();
+            bytes[offset + 1] = hybrid[0];
+            assert_eq!(
+                PsbtV0::decode(&bytes, PsbtLimits::default()),
+                Err(Error::InvalidPublicKey)
+            );
+        }
+
+        let document = psbt();
+        let prevout = Prevout {
+            outpoint: document.unsigned_transaction().inputs[0].previous_output,
+            output: TxOut {
+                value: 2,
+                script_pubkey: p2pkh_script(Hash160::from_wire_bytes(hash160(&hybrid))).to_vec(),
+            },
+        };
+        assert_eq!(
+            document.sign_request(
+                0,
+                &[prevout],
+                &hybrid,
+                SighashType::All,
+                PaymentBudget {
+                    max_fee: 1,
+                    min_fee_rate_koinu_per_kvb: 0
+                },
+            ),
+            Err(Error::InvalidPublicKey)
+        );
+    }
 }
 
 #[test]

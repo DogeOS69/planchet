@@ -42,8 +42,20 @@ pub fn verify_k256_prehash(
 // verify_p256_prehash has the identical signature.
 ```
 
-Keys must be compressed or uncompressed SEC1 encodings, with canonical coordinates
-and a non-identity point on the curve. Signatures are big-endian `r || s`; both
+Both curves accept compressed (`02/03`, 33-byte) and uncompressed (`04`, 65-byte)
+SEC1 keys. secp256k1 additionally accepts historical hybrid (`06/07`, 65-byte)
+encodings only when the prefix's low bit equals the final Y byte's low bit.
+All keys require canonical coordinates and a non-identity point on the curve.
+P-256 continues to reject hybrid encodings.
+
+The public secp256k1 validation, parsing and verification APIs normalize valid
+hybrid encoding prefixes to `04` in a stack buffer before provider dispatch.
+Providers continue to receive only compressed/uncompressed SEC1 keys and remain
+responsible for curve/coordinate validation. The software defaults, including
+direct `SoftwareCrypto` calls, also accept hybrid keys with the same checks.
+Caller bytes are never modified, and normalization requires no allocator.
+
+Signatures are big-endian `r || s`; both
 scalars must be nonzero and below the curve order. Both low and high S are
 mathematically accepted. Callers retain DER decoding and signing/consensus policy.
 Prehashes are never hashed again. `VerifyError` distinguishes `InvalidPublicKey`
@@ -51,6 +63,10 @@ from `InvalidSignature`, with invalid keys taking precedence in software.
 
 `K256VerifyingKey` and `P256VerifyingKey` retain provider-validated canonical
 compressed SEC1 bytes. Equality identifies the same curve point across compressed
-and uncompressed input. Their `from_sec1_bytes` and `verify_prehash` methods use
+and uncompressed input, including hybrid input for secp256k1. Their
+`from_sec1_bytes` and `verify_prehash` methods use
 the provider, including verification of a key created before installation.
 Cryptographic accelerators belong to application adapters implementing this trait.
+
+This historical parsing support does not broaden signer or PSBT policy: those
+crates explicitly require compressed/uncompressed keys at their input boundaries.

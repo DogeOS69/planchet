@@ -248,6 +248,15 @@ macro_rules! verifier {
                 Ok(Self(compressed))
             }
 
+            /// Canonical compressed SEC1 encoding (33 bytes) of this validated key.
+            ///
+            /// Compressed and uncompressed encodings of one point return identical bytes,
+            /// so this is a stable point identity. It does not reproduce the encoding the key
+            /// was parsed from; callers that need the observed encoding must keep it.
+            pub const fn to_compressed_sec1(&self) -> [u8; 33] {
+                self.0
+            }
+
             /// Verify big-endian compact `r || s` without hashing the prehash.
             /// High S is accepted; enforce signing policy in the caller.
             pub fn verify_prehash(

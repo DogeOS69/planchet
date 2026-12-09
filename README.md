@@ -127,7 +127,8 @@ SEC1 encoding, point validity, nonidentity, scalar ranges and the ECDSA equation
 Both low and high S are mathematically valid at this layer. PSBT and signer
 callers retain their existing strict DER, historical-signature and low-S policy.
 `K256VerifyingKey` / `P256VerifyingKey` retain validated SEC1 keys and route
-verification through the active provider. Local private-key signing uses
+verification through the active provider. `to_compressed_sec1()` returns the
+canonical 33-byte encoding, identical for compressed and uncompressed input. Local private-key signing uses
 RustCrypto; provider installation does not change signing or DER/low-S policy.
 
 ### Application crypto providers

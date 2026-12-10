@@ -1,7 +1,7 @@
 # Wire fixture provenance
 
 These files contain public test-chain wire data, no private keys or credentials.
-No DogeOS or Dogecoin Core implementation source was copied into these tests.
+No Dogecoin Core implementation source was copied into these tests.
 The independently written parser uses Core as a format reference; Core's source
 remains under its MIT license.
 
@@ -154,9 +154,8 @@ pushed separator bytes, preceding separator instructions, and valid suffixes.
 Core counts only successfully decoded separator instructions. On failure it
 consumes the opcode and any complete length field, but no partial length field
 or partial pushed data. Thus the declared count can exceed the emitted bytes.
-For example, `ab4c02ab` declares 3 bytes but emits `4c02`. Earlier expectations
-incorrectly emitted `4c02ab`; the regression now covers Core's actual behavior
-through both owned APIs and the borrowed typed API. Public byte cleaning still
+For example, `ab4c02ab` declares 3 bytes but emits `4c02`; the regression covers
+this through both owned APIs and the borrowed typed API. Public byte cleaning still
 returns the full `4c02ab`, and the public instruction iterator is unchanged.
 
 The separate eight-row Dogecoin Core historical corpus in planchet-psbt has

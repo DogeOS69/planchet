@@ -44,7 +44,7 @@ agree a disclosure date before details are published.
   responsible for zeroizing their own input buffers and for protecting host
   memory.
 - `HttpTransport` redacts credentials, endpoints and bodies from `Debug` output
-  and errors, and rejects HTTPS endpoints unless the application supplies a
-  TLS-enabled client through `HttpTransport::with_client_builder`. `BasicAuth` keeps the password in an ordinary
+  and errors, and rejects HTTPS endpoints unless the application enables a reqwest TLS
+  backend and passes its client builder to `HttpTransport::with_client_builder`. `BasicAuth` keeps the password in an ordinary
   `String` that is not zeroized on drop. Plain HTTP should only be used over
   localhost or a trusted network.

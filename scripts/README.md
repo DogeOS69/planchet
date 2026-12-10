@@ -1,6 +1,6 @@
 # Scripts
 
-Both scripts are run by CI (see `.github/workflows/ci.yml`). Run them from the
+Both scripts are run by CI (see [`ci.yml`](../.github/workflows/ci.yml)). Run them from the
 workspace root with Python 3.9 or later.
 
 ## `check-dependency-policy.py`
@@ -28,7 +28,8 @@ python3 -m unittest discover -s scripts/tests -v
 ## `test-provider-wallet-regtest.py`
 
 Runs the opt-in `planchet-provider` watch-wallet test against a disposable
-Dogecoin Core 1.14.9 regtest node. Linux x86_64 only. It downloads the official
+Dogecoin Core 1.14.9 regtest node. Linux x86_64 only; it needs `curl`, `tar`
+and the Rust 1.91.0 toolchain (`cargo +1.91.0`). It downloads the official
 release archive, verifies its SHA-256 before running anything, starts an
 isolated node, runs the ignored
 `isolated_regtest_watch_import_read_and_rescan` test, and removes the node
@@ -39,4 +40,4 @@ python3 scripts/test-provider-wallet-regtest.py
 ```
 
 To run the same test against your own isolated regtest node instead, see the
-`planchet-provider` README.
+[`planchet-provider` README](../crates/planchet-provider/README.md).

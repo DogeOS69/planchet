@@ -40,10 +40,8 @@ The tests use fixed expected results, not another path through the implementatio
   the same fee measured 192 virtual bytes and reported 5,208,348 koinu per kvB.
 - Asymmetric `00..1f` bytes have literal expected text order. Decimal and budgeted fee
   expectations use integer place values and hand-calculated upward rounding.
-  Decimal compatibility follows the existing DogeOS RPC conversion contract at
-  `dogeos-core/crates/dogecoin_rpc_client/src/dogecoin_rpc/amount.rs`: scale is
-  checked before multiplying, including zero; the exponent is i32 and the
-  coefficient/power arithmetic is bounded by u128. No source code was copied.
+  Decimal parsing checks scale before multiplying, including zero; the exponent
+  is i32 and the coefficient/power arithmetic is bounded by u128.
 
 Core fixture data retains its original MIT terms:
 

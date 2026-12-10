@@ -757,8 +757,8 @@ pub struct UtxoObservation {
     pub tip: BlockHash,
     pub status: UtxoStatus,
 }
-/// A single-node output observation. Adding `Unspendable` requires downstream
-/// exhaustive matches to handle it separately from `Spent`.
+/// A single-node output observation. `Unspendable` scripts are reported
+/// separately from `Spent` outputs.
 #[derive(Clone, Debug)]
 pub enum UtxoStatus {
     Unspent(Box<types::TxOut>),

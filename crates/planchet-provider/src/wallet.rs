@@ -6,7 +6,7 @@ use planchet_consensus::DecodeLimits;
 use planchet_primitives::{BlockHash, Txid};
 use planchet_transport::Transport;
 
-/// Core's indexer needs all positive UTXOs, including dust. This separate budget
+/// Budget for complete `listunspent` snapshots, including dust. This separate budget
 /// does not change the ordinary client's 64 MiB budget. Configure the transport
 /// ceiling separately; a 1 GiB body can require several GiB of decoding memory.
 pub const MAX_LISTUNSPENT_RESPONSE_BYTES: usize = 1024 * 1024 * 1024;
@@ -213,7 +213,7 @@ impl<T: Transport> Provider<T> {
         Ok(entries)
     }
 
-    /// Complete snapshot including unsafe outputs, as used for core indexer
+    /// Complete snapshot including unsafe outputs, suitable for full wallet
     /// reconciliation. No minimum-amount, maximum-count or sum truncation query.
     pub async fn list_unspent(
         &self,

@@ -2,7 +2,7 @@
 
 Rust 2024, **MSRV 1.91**. Licensed under MIT OR Apache-2.0. Dependencies use Rust
 cryptographic implementations; SHA-256 defaults to the software backend. No C
-cryptography, native build dependency, or nintondo dependency is used. Upstream
+cryptography or native build dependency is used. Upstream
 `sha2 0.10` still declares `cpufeatures` and, on some targets, Rust `libc`
 bindings even with `force-soft`; these are visible in Cargo's dependency graph.
 
@@ -13,7 +13,7 @@ bindings even with `force-soft`; these are visible in Cargo's dependency graph.
 | `default-features = false` | `no_std`, no allocator: CompactSize, borrowed transactions/headers/blocks, SHA256d IDs, checked whole-block Merkle roots, Script reading, inclusion/proof reading |
 | `alloc` (default) | Also expose `transaction` and `sighash` modules, including `SignableTransaction` and `TxRef::signature_hash` for offline signing |
 | `std` | Implies `alloc`, forwards primitives' `std` feature |
-| `pow-scrypt` | Optional native scrypt tools, implies `alloc`; does not validate AuxPoW mining commitments |
+| `pow-scrypt` | Optional pure-Rust scrypt proof-of-work hashing for non-AuxPoW headers, implies `alloc`; does not validate AuxPoW mining commitments |
 | `keccak` | Forward primitives' portable `keccak256` API (Keccak-256, not SHA3-256) |
 | `crypto-backend` | Forward application provider registration; enables no optional algorithms or allocator |
 
@@ -119,8 +119,7 @@ fn inspect(raw_block: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
   length minus separators encountered before parsing fails. The emitted bytes
   stop at Core's partially advanced GetOp2 cursor: the opcode and any fully
   present length field are included, but no partial pushed data is written.
-  This corrects the earlier serialization of the entire malformed suffix.
-  The public `remove_code_separators` byte cleaner still retains that suffix;
+  The public `remove_code_separators` byte cleaner retains the entire malformed suffix;
   its result alone is not the serialized signing script. The owned
   `legacy_sighash_for_signing` shares the same encoder.
   Historical `legacy_sighash` retains arbitrary `u32` modes and uint256::ONE

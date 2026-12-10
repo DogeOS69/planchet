@@ -50,7 +50,7 @@ impl Amount {
 
     /// Parse an unsigned decimal DOGE amount, optionally with an `e`/`E` exponent.
     ///
-    /// Matches the existing DogeOS RPC conversion: effective decimal scale must
+    /// Uses strict decimal-scale semantics: effective decimal scale must
     /// not exceed eight, even for zero or redundant fractional zeroes. Exponents
     /// fit in `i32`; the decimal coefficient and power of ten fit in `u128`.
     /// No floating-point conversion or rounding occurs. The legacy text syntax

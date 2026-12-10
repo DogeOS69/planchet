@@ -1,6 +1,6 @@
 # Public payment integration fixtures
 
-These are the user-supplied Dogecoin Core 1.14.9 regtest qualification fixtures.
+These are recorded Dogecoin Core 1.14.9 regtest qualification fixtures.
 The funding transaction and independently signed, Core-accepted payment are
 preserved byte-for-byte. No private keys are included.
 

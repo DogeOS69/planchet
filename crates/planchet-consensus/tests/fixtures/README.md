@@ -1,7 +1,7 @@
 # Wire fixture provenance
 
 These files contain public test-chain wire data, no private keys or credentials.
-No DogeOS or Dogecoin Core implementation source was copied into these tests.
+No Dogecoin Core implementation source was copied into these tests.
 The independently written parser uses Core as a format reference; Core's source
 remains under its MIT license.
 
@@ -66,14 +66,12 @@ the extended form of that legacy fixture. Its frozen witness hash was computed
 independently with Python `hashlib.sha256(sha256(raw).digest()).digest()[::-1]`.
 It differs from all-zero-element stacks because its first stack has an element.
 
-## Existing DogeOS native fixtures
+## Additional regtest fixtures
 
-`dogeos-regtest-{429..434}.bin` are the six raw block strings extracted from
-`crates/circuits/common/dogecoin/src/fixtures.rs`, `pub mod block`, in the supplied
-DogeOS checkout at commit `7faa5e687ee9205ed3eab520e4b31ffa1538811d`.
-Only the public wire bytes were retained. Their origin is the existing regtest
-corpus, not a new claim of mainnet acceptance. Block 429's signed deposit txid
-also agrees with that source's independently recorded `TX_ID`:
+`dogeos-regtest-{429..434}.bin` are six raw Dogecoin regtest blocks from an
+earlier regtest corpus. Only the public wire bytes were retained; they are not a
+claim of mainnet acceptance. Block 429's signed deposit txid matches an
+independently recorded value:
 `7abbaa262bcad1b2701f9baf2e7e072aee4ca6a1b55a51fbf290736f0b3b22a0`.
 Block IDs for 429..433 are cross-checked by the following block's previous hash.
 
@@ -94,7 +92,7 @@ valid mining commitment.
 ordered txids, and each transaction's output values for every full-block file.
 An independent Python `struct`/`int.from_bytes` cursor located transaction
 boundaries and read values; Python `hashlib.sha256` computed hashes, without
-loading or invoking planchet or the old Rust decoder. Hash columns use RPC
+loading or invoking planchet or any other Rust decoder. Hash columns use RPC
 order (the reverse of raw SHA256d bytes). The tests consume these fixed values,
 not an implementation of the decoder in assertions.
 
@@ -156,9 +154,8 @@ pushed separator bytes, preceding separator instructions, and valid suffixes.
 Core counts only successfully decoded separator instructions. On failure it
 consumes the opcode and any complete length field, but no partial length field
 or partial pushed data. Thus the declared count can exceed the emitted bytes.
-For example, `ab4c02ab` declares 3 bytes but emits `4c02`. Earlier expectations
-incorrectly emitted `4c02ab`; the regression now covers Core's actual behavior
-through both owned APIs and the borrowed typed API. Public byte cleaning still
+For example, `ab4c02ab` declares 3 bytes but emits `4c02`; the regression covers
+this through both owned APIs and the borrowed typed API. Public byte cleaning still
 returns the full `4c02ab`, and the public instruction iterator is unchanged.
 
 The separate eight-row Dogecoin Core historical corpus in planchet-psbt has

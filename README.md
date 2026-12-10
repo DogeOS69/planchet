@@ -63,8 +63,7 @@ compressed, uncompressed, or parity-consistent 65-byte hybrid (`06/07`) keys.
 It preserves the original key bytes and checks encoding shape without curve
 validation, like the multisig template helpers.
 
-`Amount::from_doge_str` follows the existing DogeOS amount conversion semantics:
-effective fractional scale must be at most eight, **including redundant zeroes**.
+`Amount::from_doge_str` uses strict decimal-scale semantics: effective fractional scale must be at most eight, **including redundant zeroes**.
 Thus `1.000000000` and `0e-9` fail, while `1.000000000e1` succeeds. The exponent
 is i32; coefficient and power-of-ten arithmetic is bounded by u128 before a
 checked u64 conversion. Zero receives no special overflow/precision bypass.
@@ -227,7 +226,7 @@ rules. Successful output includes `merkle=ok` and, online, `anchor=stable`.
 
 ## Local verification and dependency policy
 
-Use explicit toolchains; no machine-wide or DogeOS toolchain change is needed:
+Use explicit toolchains; no machine-wide toolchain change is needed:
 
 ```sh
 cargo +1.91.0 test --workspace --all-features

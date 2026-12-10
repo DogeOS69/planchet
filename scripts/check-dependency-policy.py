@@ -38,6 +38,8 @@ def check_lock_sources(workspace):
 
 
 def forbidden(identity):
+    # Besides native `-sys` crates, reject packages that wrap other Dogecoin
+    # implementations, so this workspace stays an independent pure-Rust stack.
     name = identity.lower().replace("_", "-")
     return (name in FORBIDDEN or name.endswith("-sys")
             or "nintondo" in name or "nintendo" in name

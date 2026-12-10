@@ -8,4 +8,4 @@ Dogecoin protocol. Design general-purpose APIs, with DogeOS as one consumer.
 
 Use a scoped title for every pull request, in the form `type(scope): summary`.
 Choose a scope that names the affected component, such as
-`feat(guest): accelerate OpenVM hashing and ECDSA verification`.
+`fix(provider): preserve broadcast uncertainty on gateway faults`.

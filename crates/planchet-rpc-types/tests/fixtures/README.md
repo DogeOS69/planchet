@@ -2,7 +2,7 @@
 
 `wallet-read-native-owned.json` and `wallet-read-native-watch-only.json` are exact
 JSON-RPC envelopes recorded from an isolated Dogecoin Core **1.14.9** regtest
-node with **txindex disabled**, supplied during #29 native qualification. They
+node with **txindex disabled**. They
 contain public signed transactions, wallet observations and public addresses;
 no private keys or credentials. The original fixed-decimal numeric tokens are
 retained byte for byte, including `2.00000000` and `3.00000000` at the root and

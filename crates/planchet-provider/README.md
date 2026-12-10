@@ -72,7 +72,7 @@ parsed directly, without an intermediate floating-point JSON value.
   yields `Unspendable` for Core's coins exclusion rule: leading `OP_RETURN` or more
   than 10,000 bytes. This is a script property, not evidence of a spend or parent
   location; exactly 10,000 bytes and pushed `OP_RETURN` alone do not qualify.
-  Downstream exhaustive `UtxoStatus` matches must add an `Unspendable` arm.
+  `Unspendable` is distinct from `Spent`.
   Positive `gettxout` with such a script, or malformed selected script hex, is an error.
   For other scripts, confirmed parents require positive active
   confirmations and a matching canonical hash at their reported block height.
@@ -91,8 +91,7 @@ parsed directly, without an intermediate floating-point JSON value.
   support is inferred from wire decoding.
   Malformed, unsupported or trailing-byte encodings fail locally as
   `InvalidTransactionEncoding { cause }`, with no RPC and no claimed identity.
-  This is an explicit tightening from the old unchecked byte hash; there is no
-  legacy-hash fallback. Decode byte, script and count budgets come from the
+  There is no fallback to hashing undecoded bytes. Decode byte, script and count budgets come from the
   supplied buffer length, so no new application-default size cap is imposed.
   Structural identity checks do not validate signatures, amounts or relay policy:
   decodable transactions still reach Core. Broadcast returns an ID-matched RPC
@@ -246,8 +245,8 @@ Node-independent HTTP tests reuse the recorded Core 1.14.9 coinbase/payment fixt
 
 Default response limit is 64 MiB. `Client::call_with_response_limit(method,
 params, cap)` permits an explicit per-method budget; `HttpConfig` still imposes
-its separate hard ceiling. Raise that ceiling explicitly to use a wallet's
-1 GiB migration profile. Streaming bodies and declared content lengths are
+its separate hard ceiling. Raise that ceiling explicitly to use the 1 GiB
+`listunspent` snapshot budget. Streaming bodies and declared content lengths are
 checked, with an additional check in Client for injected transports. Complete
 snapshots fail on any cap; no prefix is returned as complete.
 
@@ -303,6 +302,3 @@ Against your own isolated regtest node, set
 `PLANCHET_WALLET_RPC_PASSWORD`, then run
 `cargo +1.91.0 test --locked -p planchet-provider --features http --test wallet isolated_regtest_watch_import_read_and_rescan -- --exact --ignored`.
 This imports watch addresses and rescans that wallet.
-
-The parent also reported successful live read-only checks on Core 1.14.9 regtest
-heights 0, 105, 106 (AuxPoW), and 107 plus invalid/unknown UTXO observations.

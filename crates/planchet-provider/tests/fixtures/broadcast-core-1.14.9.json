@@ -1,5 +1,5 @@
 {
-  "fixture": "placement_native.node; fresh temporary -regtest -txindex=1 -connect=0 -listen=0",
+  "fixture": "fresh temporary Dogecoin Core 1.14.9 -regtest -txindex=1 -connect=0 -listen=0",
   "cases": [
     {
       "case": "funded-legacy",

@@ -1,9 +1,9 @@
 # Wire fixture provenance
 
 These files contain public test-chain wire data, no private keys or credentials.
-The project release license is pending. No DogeOS or Dogecoin Core implementation
-source was copied into these tests. The independently written parser uses Core
-as a format reference; Core's source remains under its MIT license.
+No DogeOS or Dogecoin Core implementation source was copied into these tests.
+The independently written parser uses Core as a format reference; Core's source
+remains under its MIT license.
 
 ## Core 1.14.9 recordings
 

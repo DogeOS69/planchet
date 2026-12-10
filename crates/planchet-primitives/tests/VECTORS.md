@@ -45,8 +45,7 @@ The tests use fixed expected results, not another path through the implementatio
   checked before multiplying, including zero; the exponent is i32 and the
   coefficient/power arithmetic is bounded by u128. No source code was copied.
 
-Core fixture data retains its original MIT terms. Project release license
-selection remains pending:
+Core fixture data retains its original MIT terms:
 
 Copyright (c) 2009-2016 The Bitcoin Core developers
 Copyright (c) 2022-2024 The Dogecoin Core developers

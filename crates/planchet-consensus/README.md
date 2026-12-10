@@ -1,6 +1,6 @@
 # planchet-consensus
 
-Rust 2024, **MSRV 1.91**. Project release license pending. Dependencies use Rust
+Rust 2024, **MSRV 1.91**. Licensed under MIT OR Apache-2.0. Dependencies use Rust
 cryptographic implementations; SHA-256 defaults to the software backend. No C
 cryptography, native build dependency, or nintondo dependency is used. Upstream
 `sha2 0.10` still declares `cpufeatures` and, on some targets, Rust `libc`

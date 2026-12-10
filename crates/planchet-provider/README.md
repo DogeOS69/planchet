@@ -1,6 +1,6 @@
 # planchet-provider
 
-Rust 2024 / MSRV 1.91. Release license pending. Default features are empty;
+Rust 2024 / MSRV 1.91. Licensed under MIT OR Apache-2.0. Default features are empty;
 `http` enables the optional `planchet-transport` HTTP implementation. An injected
 `Transport` works without HTTP dependencies. DTOs are owned by `planchet-rpc-types`.
 

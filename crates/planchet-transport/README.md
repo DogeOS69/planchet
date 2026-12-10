@@ -1,7 +1,7 @@
 # planchet-transport
 
-Host/std transport seam for Rust 2024 / MSRV 1.91. Project release license
-is pending. Default features are empty. `http` enables pinned reqwest
+Host/std transport seam for Rust 2024 / MSRV 1.91. Licensed under MIT OR
+Apache-2.0. Default features are empty. `http` enables pinned reqwest
 0.12.28 with `default-features = false` and no additional reqwest features.
 Tokio supplies asynchronous deadlines and concurrency permits. The default
 dependency graph has no TLS backend. With `http`, the crate re-exports `reqwest`

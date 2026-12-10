@@ -11,6 +11,12 @@ The `planchet` crate is the facade. Types live once in their owning leaf crates
 and are reexported by the facade; a leaf never depends on the facade. This is an
 initial implementation, not a complete Dogecoin consensus validator or wallet.
 
+> **Status:** pre-1.0 and **not independently audited**. APIs may change between
+> `0.x` releases. Review the code before using it with real funds, and report
+> vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+> Contributions are welcome; see [CONTRIBUTING.md](CONTRIBUTING.md) and
+> [CHANGELOG.md](CHANGELOG.md).
+
 ## Quick start
 
 During development, use the local facade:

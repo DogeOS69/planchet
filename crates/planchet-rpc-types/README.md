@@ -1,6 +1,6 @@
 # planchet-rpc-types
 
-Dogecoin Core 1.14.9 JSON DTOs. Rust 2024, MSRV 1.91. Release license pending.
+Dogecoin Core 1.14.9 JSON DTOs. Rust 2024, MSRV 1.91. Licensed under MIT OR Apache-2.0.
 This crate uses no_std + alloc and has no default features.
 
 `BlockNumHash { number: u64, hash: BlockHash }` is re-exported from

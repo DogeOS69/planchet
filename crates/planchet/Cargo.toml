@@ -4,6 +4,8 @@ name = "planchet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Pure Rust Dogecoin primitives, consensus, RPC, PSBT and signing facade"
 readme = "../../README.md"
 

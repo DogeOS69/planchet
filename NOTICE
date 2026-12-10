@@ -1,0 +1,28 @@
+planchet
+Copyright (c) 2026 The planchet contributors
+
+Licensed under either of the Apache License, Version 2.0 (LICENSE-APACHE) or
+the MIT license (LICENSE-MIT), at your option.
+
+This repository includes third-party test vectors, fixture data and network
+constants. They retain their original licenses and notices:
+
+1. Dogecoin Core v1.14.9 test vectors, fixture data and network constants
+   MIT License
+   Copyright (c) 2009-2016 The Bitcoin Core developers
+   Copyright (c) 2022-2024 The Dogecoin Core developers
+   Source: https://github.com/dogecoin/dogecoin/tree/v1.14.9
+   See: crates/planchet-primitives/tests/VECTORS.md
+        crates/planchet-psbt/tests/data/README.md
+        crates/planchet-signer/tests/data/README.md
+
+2. BIP174 codec test vectors
+   BSD 2-Clause License, author Ava Chow
+   Source: https://github.com/bitcoin/bips/blob/master/bip-0174.mediawiki
+   See: crates/planchet-psbt/tests/data/README.md
+
+3. C2SP Wycheproof ECDSA secp256k1 SHA-256 test vectors
+   Apache License, Version 2.0
+   Source: https://github.com/C2SP/wycheproof
+   See: crates/planchet-signer/tests/data/README.md
+        crates/planchet-signer/tests/data/LICENSE-wycheproof

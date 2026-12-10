@@ -4,6 +4,8 @@ name = "planchet-consensus"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 description = "Bounded zero-copy Dogecoin transaction, AuxPoW header and block decoding"
 
 [features]

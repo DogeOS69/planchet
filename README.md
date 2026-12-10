@@ -1,9 +1,11 @@
 # planchet
 
 Pure Rust Dogecoin libraries in a shared Cargo workspace. Rust **2024**, MSRV
-**1.91**, version **0.1.0**. The project release license is **pending**; every
-package inherits `publish = false` for local pre-release use. Third-party
-fixtures retain their original licenses, copyright notices and provenance.
+**1.91**, version **0.1.0**. Licensed under [MIT](LICENSE-MIT) or
+[Apache-2.0](LICENSE-APACHE), at your option. Every package inherits
+`publish = false`; the crates are not yet published to crates.io. Third-party
+fixtures retain their original licenses, copyright notices and provenance (see
+[NOTICE](NOTICE)).
 
 The `planchet` crate is the facade. Types live once in their owning leaf crates
 and are reexported by the facade; a leaf never depends on the facade. This is an
@@ -304,3 +306,18 @@ without `crypto-backend`; it checks the exact signed bytes, txid and fee,
 strict-DER/high-S rejection, default software methods and custom verifier
 rejection without PSBT mutation. Fixture provenance is in
 [`crates/planchet/tests/data/README.md`](crates/planchet/tests/data/README.md).
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE) or
+  <https://www.apache.org/licenses/LICENSE-2.0>)
+- MIT license ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option. Bundled third-party test vectors keep their original licenses;
+see [NOTICE](NOTICE).
+
+Unless you explicitly state otherwise, any contribution intentionally submitted
+for inclusion in this work by you, as defined in the Apache-2.0 license, shall
+be dual licensed as above, without any additional terms or conditions.

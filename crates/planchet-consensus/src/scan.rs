@@ -153,10 +153,11 @@ pub(crate) struct TxLayout {
 /// Scan one transaction prefix of `bytes`.
 ///
 /// After an empty input list, Core reads a flags byte. Flags 0 end the
-/// lists: the transaction has no inputs and no outputs. Flags 1 are followed
-/// by the inputs, the outputs and one witness stack for each input. Any other
-/// flags fail the read: Core fails on them after reading the lists, so this
-/// scan reports them at once, which changes the error but not the outcome.
+/// lists: the transaction has no inputs and no outputs. Other flags are
+/// followed by the inputs and the outputs, then by one witness stack for each
+/// input if bit 0 is set. Flags other than 1 then fail the read, before the
+/// lock time. The scan reads in the same order, so it reports the same first
+/// error.
 pub(crate) fn scan_transaction(
     bytes: &[u8],
     limits: DecodeLimits,
@@ -172,6 +173,7 @@ pub(crate) fn scan_transaction(
     let mut body_start = r.pos;
     let mut input_count = r.count(limits.max_inputs, "transaction inputs")?;
     let mut extended = false;
+    let mut flags = 0u8;
     if input_count == 0 {
         if rules.legacy_only {
             if r.peek() == Some(1) {
@@ -181,7 +183,7 @@ pub(crate) fn scan_transaction(
                 return Err(DecodeError::MissingInputs);
             }
         }
-        let flags = r.byte()?;
+        flags = r.byte()?;
         if flags == 0 {
             if rules.nonempty_inputs {
                 return Err(DecodeError::MissingInputs);
@@ -206,10 +208,10 @@ pub(crate) fn scan_transaction(
                 end: r.pos,
             });
         }
-        if flags != 1 {
-            return Err(DecodeError::UnknownWitnessFlags { flags });
-        }
         if rules.legacy_only {
+            if flags != 1 {
+                return Err(DecodeError::UnknownWitnessFlags { flags });
+            }
             return Err(DecodeError::WitnessNotAllowed);
         }
         extended = true;
@@ -221,8 +223,11 @@ pub(crate) fn scan_transaction(
     }
     let mut body = scan_lists(&mut r, input_count, limits)?;
     let mut witness_items = 0usize;
-    if extended {
+    if flags & 1 == 1 {
         witness_items = scan_witness(&mut r, input_count, limits)?;
+    }
+    if flags > 1 {
+        return Err(DecodeError::UnknownWitnessFlags { flags });
     }
     body.lock_time_start = r.pos;
     r.skip(4)?;

@@ -1,11 +1,10 @@
 //! Exact signed wire transaction identity, independent of native block admission.
 use crate::{
-    DecodeError, DecodeLimits,
-    borrowed::scan_body,
-    decode::{Cursor, bound, exact},
+    DecodeError, DecodeLimits, DecodeOptions, TxRef,
+    decode::{TxRules, bound, exact},
 };
 use core::fmt;
-use planchet_primitives::{Txid, Wtxid, sha256d, sha256d_parts};
+use planchet_primitives::{Txid, Wtxid};
 
 /// A transaction cannot be decoded as an exact canonical wire serialization.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,7 +84,24 @@ impl TransactionIds {
     /// Returns [`DecodeError`] for missing inputs, unknown flags, noncanonical
     /// CompactSize, truncation, exceeded budgets, or any trailing bytes.
     pub fn decode_exact(bytes: &[u8], limits: DecodeLimits) -> Result<Self, DecodeError> {
-        Ok(ScannedTransaction::decode_exact(bytes, limits)?.ids())
+        Self::decode_exact_with(bytes, DecodeOptions::strict(limits))
+    }
+
+    /// Consume exactly one signed wire transaction under `options` and derive
+    /// its IDs.
+    ///
+    /// Under [`crate::DecodePolicy::CoreExact`] this accepts what Core 1.14.9's
+    /// network reader accepts with no byte left over, including flags `00`
+    /// (no inputs and no outputs) and an empty input list after flags `01`.
+    /// Both serialization forms are accepted under every policy; the strict
+    /// policy applies [`crate::Strictness::nonempty_lists`] only.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::decode_exact`], plus [`DecodeError::SizeTooLarge`] for a
+    /// count above Core's `MAX_SIZE` under the Core-exact policy.
+    pub fn decode_exact_with(bytes: &[u8], options: DecodeOptions) -> Result<Self, DecodeError> {
+        Ok(ScannedTransaction::decode_exact(bytes, options)?.ids())
     }
 
     /// Consume exactly one canonical signed wire transaction and derive its IDs.
@@ -110,8 +126,8 @@ impl TransactionIds {
         bytes: &[u8],
         limits: DecodeLimits,
     ) -> Result<Self, CanonicalTransactionError> {
-        let tx = ScannedTransaction::decode_exact(bytes, limits)?;
-        if tx.extended && !tx.has_witness {
+        let tx = ScannedTransaction::decode_exact(bytes, DecodeOptions::strict(limits))?;
+        if tx.tx.is_extended() && !tx.tx.has_witness() {
             return Err(CanonicalTransactionError::SuperfluousWitness);
         }
         Ok(tx.ids())
@@ -121,98 +137,29 @@ impl TransactionIds {
 /// The single scan retains only the boundaries and witness presence needed by
 /// both identity policies. Hashing happens after each caller's policy check.
 struct ScannedTransaction<'a> {
-    bytes: &'a [u8],
-    body_start: usize,
-    outputs_end: usize,
-    lock_time_start: usize,
-    extended: bool,
-    has_witness: bool,
+    tx: TxRef<'a>,
 }
 
 impl<'a> ScannedTransaction<'a> {
-    fn decode_exact(bytes: &'a [u8], limits: DecodeLimits) -> Result<Self, DecodeError> {
-        bound(bytes.len(), limits.max_tx_bytes, "transaction bytes")?;
-        let mut c = Cursor::new(bytes, limits.max_tx_bytes, "transaction bytes");
-        c.take(4)?;
-        let mut body_start = c.pos;
-        let mut count = c.count(limits.max_inputs, "transaction inputs")?;
-        let extended = count == 0;
-        if extended {
-            let flags = c.take(1)?[0];
-            if flags == 0 {
-                return Err(DecodeError::MissingInputs);
-            }
-            if flags != 1 {
-                return Err(DecodeError::UnknownWitnessFlags { flags });
-            }
-            body_start = c.pos;
-            count = c.count(limits.max_inputs, "transaction inputs")?;
-            if count == 0 {
-                return Err(DecodeError::MissingInputs);
-            }
-        }
-        let layout = scan_body(&mut c, count, limits)?;
-        let witness_start = c.pos;
-        let mut total_items = 0usize;
-        if extended {
-            c.possible(count, 1)?;
-            for _ in 0..count {
-                let items = c.count(limits.max_witness_items, "transaction witness items")?;
-                total_items = total_items
-                    .checked_add(items)
-                    .ok_or(DecodeError::LengthOverflow { offset: c.pos })?;
-                bound(
-                    total_items,
-                    limits.max_witness_items,
-                    "transaction witness items",
-                )?;
-                bound(
-                    c.pos - witness_start,
-                    limits.max_witness_bytes,
-                    "transaction witness bytes",
-                )?;
-                c.possible(items, 1)?;
-                for _ in 0..items {
-                    let len = c.count(
-                        limits.max_witness_item_bytes,
-                        "transaction witness item bytes",
-                    )?;
-                    let total = (c.pos - witness_start)
-                        .checked_add(len)
-                        .ok_or(DecodeError::LengthOverflow { offset: c.pos })?;
-                    bound(total, limits.max_witness_bytes, "transaction witness bytes")?;
-                    c.take(len)?;
-                }
-            }
-        }
-        let lock_time_start = c.pos;
-        c.take(4)?;
-        exact(c.pos, bytes.len())?;
-        Ok(Self {
-            bytes,
-            body_start,
-            outputs_end: layout.outputs_end,
-            lock_time_start,
-            extended,
-            has_witness: total_items > 0,
-        })
+    fn decode_exact(bytes: &'a [u8], options: DecodeOptions) -> Result<Self, DecodeError> {
+        bound(
+            bytes.len(),
+            options.limits.max_tx_bytes,
+            "transaction bytes",
+        )?;
+        let (tx, consumed) =
+            TxRef::decode_prefix_rules(bytes, options.limits, TxRules::standalone(options.policy))?;
+        exact(consumed, bytes.len())?;
+        Ok(Self { tx })
     }
 
     fn ids(self) -> TransactionIds {
-        let txid = if self.extended {
-            Txid::from_wire_bytes(sha256d_parts(&[
-                &self.bytes[..4],
-                &self.bytes[self.body_start..self.outputs_end],
-                &self.bytes[self.lock_time_start..],
-            ]))
+        let txid = self.tx.txid();
+        let wtxid = if self.tx.has_witness() {
+            self.tx.wtxid()
         } else {
-            Txid::from_legacy_bytes(self.bytes)
+            Wtxid::from_wire_bytes(txid.to_wire_bytes())
         };
-        let wtxid = Wtxid::from_wire_bytes(if self.has_witness {
-            sha256d(self.bytes)
-        } else {
-            txid.to_wire_bytes()
-        });
         TransactionIds { txid, wtxid }
     }
 }

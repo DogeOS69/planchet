@@ -37,6 +37,53 @@ vector. Borrowed decoders never allocate. Iterators re-read validated bytes,
 retain block/transaction order, and implement `ExactSizeIterator` and
 `FusedIterator`. Limits do not become capacities or reservations.
 
+## Decode policies
+
+Each decoder of block transactions and blocks takes an optional policy:
+`TxRef::decode_exact_with`, `TxRef::decode_prefix_with`,
+`TransactionIds::decode_exact_with` and `BlockRef::decode_exact_with` take
+`DecodeOptions { policy, limits }`. The functions without `_with` keep their
+signatures and their behaviour: they use `DecodePolicy::Strict(Strictness::default())`.
+
+| Policy | Accepts | For |
+| --- | --- | --- |
+| `DecodePolicy::CoreExact` | Exactly the bytes that Dogecoin Core 1.14.9's network reader accepts, with Core's decoded fields and consumed length | A node |
+| `DecodePolicy::Strict(s)` (default) | A documented subset of `CoreExact` | A wallet |
+
+Each field of `Strictness` is one rule of the strict subset:
+
+| Field | Strict rule | Core's reader |
+| --- | --- | --- |
+| `legacy_block_transactions` | A block transaction uses the legacy form (`WitnessNotAllowed`) | Also reads the extended form (marker and flags `00 01`, witness stacks) |
+| `nonempty_lists` | A transaction has an input (`MissingInputs`), a block has a transaction (`EmptyBlock`) | Reads both empty lists, including flags `00` after an empty input list; `CheckTransaction` and `CheckBlock` reject them later |
+
+`DecodeLimits::default()` holds wallet budgets. `DecodeLimits::core()` holds
+the envelope of Core's reader: each count at most `MAX_SIZE` (`0x02000000`),
+and bytes bounded by the input alone. The caller bounds the input, for example
+to 4,000,000 bytes for a network message. Under `CoreExact`, a count above
+`MAX_SIZE` is `DecodeError::SizeTooLarge`, a read error of Core.
+`DecodeError::is_stricter_than_core()` is true for `WitnessNotAllowed`,
+`MissingInputs`, `EmptyBlock` and `LimitExceeded`: Core's reader may still
+accept those bytes. Every strict acceptance with budgets inside the Core-exact
+envelope is a Core-exact acceptance with equal fields.
+
+A Core-exact read is not a validity check, and a read error says nothing about
+the validity of a block. The `check` module runs Core's checks after the read,
+in Core's order, and returns Core's reject reason with its `corruptionPossible`
+flag and misbehaviour score:
+
+- `check_transaction`: `CheckTransaction` with the duplicate-input test.
+- `check_block`: `CheckBlock` without proof of work. The Merkle root is
+  compared before the mutation test (`bad-txnmrklroot`, then
+  `bad-txns-duplicate`); `BlockRef::check_tx_merkle_root` uses the same order.
+- `check_block_witness`: the `unexpected-witness` rule of `ContextualCheckBlock`
+  where segwit is not active, as on mainnet and testnet.
+
+`TxRef::txid` hashes the stripped serialization, as `CTransaction::GetHash`;
+`TxRef::wtxid`, `has_witness`, `is_extended` and `stripped_len` describe the
+extended form. The transaction scan lives in a small inner module of plain
+loops over indices that returns offsets only.
+
 ## Borrowed API
 
 `TransactionIds::decode_exact(bytes, limits) -> Result<TransactionIds, DecodeError>`

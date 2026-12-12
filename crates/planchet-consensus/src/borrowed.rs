@@ -140,6 +140,29 @@ impl<'a> TxRef<'a> {
     pub fn has_witness(&self) -> bool {
         self.layout.witness_items > 0
     }
+    /// The witness stack of each input, in input order: Core's
+    /// `CTxIn::scriptWitness`. Each stack yields its items, bottom first. A
+    /// transaction in the legacy form has an empty stack for every input.
+    pub fn witnesses(&self) -> Witnesses<'a> {
+        let (start, end) = if self.layout.extended {
+            (
+                self.layout.body.outputs_end,
+                self.layout.body.lock_time_start,
+            )
+        } else {
+            (
+                self.layout.body.lock_time_start,
+                self.layout.body.lock_time_start,
+            )
+        };
+        let mut cursor = Cursor::new(self.bytes, end, "validated witness");
+        cursor.pos = start;
+        Witnesses {
+            cursor,
+            extended: self.layout.extended,
+            remaining: self.layout.body.input_count,
+        }
+    }
     /// Length of the stripped serialization (Core's size without witness).
     pub fn stripped_len(&self) -> usize {
         if self.layout.extended {
@@ -355,3 +378,73 @@ impl<'a> Iterator for Outputs<'a> {
 }
 impl ExactSizeIterator for Outputs<'_> {}
 impl FusedIterator for Outputs<'_> {}
+
+/// The witness stacks of a transaction, one for each input, from
+/// [`TxRef::witnesses`].
+#[derive(Clone, Debug)]
+pub struct Witnesses<'a> {
+    cursor: Cursor<'a>,
+    extended: bool,
+    remaining: usize,
+}
+impl<'a> Iterator for Witnesses<'a> {
+    type Item = Witness<'a>;
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        if !self.extended {
+            return Some(Witness {
+                cursor: self.cursor,
+                remaining: 0,
+            });
+        }
+        let c = &mut self.cursor;
+        let items = c
+            .count(usize::MAX, "validated witness items")
+            .expect("validated witness item count");
+        let stack = Witness {
+            cursor: *c,
+            remaining: items,
+        };
+        for _ in 0..items {
+            let len = c
+                .count(usize::MAX, "validated witness item")
+                .expect("validated witness item length");
+            c.take(len).expect("validated witness item");
+        }
+        Some(stack)
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+impl ExactSizeIterator for Witnesses<'_> {}
+impl FusedIterator for Witnesses<'_> {}
+
+/// The witness stack of one input: its items, bottom first.
+#[derive(Clone, Debug)]
+pub struct Witness<'a> {
+    cursor: Cursor<'a>,
+    remaining: usize,
+}
+impl<'a> Iterator for Witness<'a> {
+    type Item = &'a [u8];
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining == 0 {
+            return None;
+        }
+        self.remaining -= 1;
+        let c = &mut self.cursor;
+        let len = c
+            .count(usize::MAX, "validated witness item")
+            .expect("validated witness item length");
+        Some(c.take(len).expect("validated witness item"))
+    }
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.remaining, Some(self.remaining))
+    }
+}
+impl ExactSizeIterator for Witness<'_> {}
+impl FusedIterator for Witness<'_> {}

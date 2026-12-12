@@ -58,7 +58,7 @@ pub mod transaction;
 pub mod wire;
 
 pub use block::{BlockIntegrityError, BlockRef, Transactions, Txids};
-pub use borrowed::{Inputs, Outputs, TxInRef, TxOutRef, TxRef};
+pub use borrowed::{Inputs, Outputs, TxInRef, TxOutRef, TxRef, Witness, Witnesses};
 pub use check::{
     BlockCheckError, RejectReason, check_block, check_block_witness, check_transaction,
 };

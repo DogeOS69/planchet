@@ -1,3 +1,4 @@
+#![cfg(feature = "alloc")]
 //! The witness stacks of a transaction, from `TxRef::witnesses`.
 use planchet_consensus::transaction::encode_compact_size;
 use planchet_consensus::{DecodeOptions, TxRef};

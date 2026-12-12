@@ -207,7 +207,8 @@ pub(crate) fn scan_body(
     input_count: usize,
     limits: DecodeLimits,
 ) -> Result<Layout, DecodeError> {
-    c.possible(input_count, 41)?;
+    // Read element by element, as Core reads each list, so the first field
+    // error comes first.
     let inputs_start = c.pos;
     for _ in 0..input_count {
         c.take(36)?;
@@ -217,7 +218,6 @@ pub(crate) fn scan_body(
     }
     let inputs_end = c.pos;
     let output_count = c.count(limits.max_outputs, "transaction outputs")?;
-    c.possible(output_count, 9)?;
     let outputs_start = c.pos;
     for _ in 0..output_count {
         c.take(8)?;

@@ -241,7 +241,9 @@ fn scan_lists(
     input_count: usize,
     limits: DecodeLimits,
 ) -> Result<Layout, DecodeError> {
-    r.possible(input_count, 41)?;
+    // Each list is read element by element, as Core reads it, so the first
+    // field error comes first. Every element consumes at least one byte, so
+    // a large count stops at the end of the bytes.
     let inputs_start = r.pos;
     let mut i = 0;
     while i < input_count {
@@ -253,7 +255,6 @@ fn scan_lists(
     }
     let inputs_end = r.pos;
     let output_count = r.count(limits.max_outputs, "transaction outputs")?;
-    r.possible(output_count, 9)?;
     let outputs_start = r.pos;
     let mut o = 0;
     while o < output_count {

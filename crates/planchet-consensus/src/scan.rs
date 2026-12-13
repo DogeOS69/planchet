@@ -287,7 +287,8 @@ fn scan_witness(
 ) -> Result<usize, DecodeError> {
     let witness_start = r.pos;
     let mut total_items = 0usize;
-    r.possible(input_count, 1)?;
+    // Each count and item read takes at least one byte or fails, so the
+    // loops are bounded by the input.
     let mut i = 0;
     while i < input_count {
         let items = r.count(limits.max_witness_items, "transaction witness items")?;
@@ -307,7 +308,6 @@ fn scan_witness(
                 limit: limits.max_witness_bytes,
             });
         }
-        r.possible(items, 1)?;
         let mut j = 0;
         while j < items {
             let len = r.count(

@@ -1,6 +1,6 @@
 //! Bounded borrowed blocks and ordered, allocation-free transaction iteration.
 use crate::{
-    DecodeError, DecodeLimits, DecodeOptions, DecodePolicy, MerkleError, TxRef, WireHeader,
+    DecodeError, DecodeLimits, DecodeOptions, MerkleError, TxRef, WireHeader,
     decode::{TxRules, bound, exact},
     merkle::merkle_root_and_mutation,
     merkle_root_checked,
@@ -54,22 +54,18 @@ impl<'a> BlockRef<'a> {
     }
     /// Decode exactly one block under `options`.
     ///
-    /// Under [`crate::DecodePolicy::CoreExact`] this accepts what Core 1.14.9's
-    /// block reader accepts with no byte left over: a block with no
-    /// transactions, transactions with no inputs, and transactions in the
-    /// extended form. Core's checks after the read are separate
-    /// ([`crate::check::check_block`]). The header, with any AuxPoW trailer,
-    /// is decoded by [`WireHeader::decode_prefix`] in every policy; under
-    /// `CoreExact` its budgets are at most those of [`DecodeLimits::default`].
+    /// [`crate::DecodePolicy::CoreExact`] follows Core 1.14.9's reader for
+    /// the block's transaction list, including empty lists, transactions
+    /// with no inputs and the extended form. See [`crate::check::check_block`]
+    /// for checks after the read. Both policies use [`WireHeader`] with the
+    /// caller's limits and require an AuxPoW parent transaction to have a
+    /// single null-outpoint input. `CoreExact` also applies [`crate::MAX_SIZE`]
+    /// to each CompactSize in the AuxPoW trailer.
     pub fn decode_exact_with(bytes: &'a [u8], options: DecodeOptions) -> Result<Self, DecodeError> {
         let limits = options.limits;
         let rules = TxRules::block(options.policy);
         bound(bytes.len(), limits.max_block_bytes, "block bytes")?;
-        let header_limits = match options.policy {
-            DecodePolicy::CoreExact => header_envelope(limits),
-            DecodePolicy::Strict(_) => limits,
-        };
-        let (header, header_len) = WireHeader::decode_prefix(bytes, header_limits)?;
+        let (header, header_len) = WireHeader::decode_prefix_with(bytes, options)?;
         let mut r = Reader::new(
             bytes,
             limits.max_block_bytes,
@@ -209,28 +205,3 @@ impl Iterator for Txids<'_> {
 }
 impl ExactSizeIterator for Txids<'_> {}
 impl FusedIterator for Txids<'_> {}
-
-/// Each budget at most that of [`DecodeLimits::default`].
-fn header_envelope(limits: DecodeLimits) -> DecodeLimits {
-    let wallet = DecodeLimits::default();
-    DecodeLimits {
-        max_tx_bytes: limits.max_tx_bytes.min(wallet.max_tx_bytes),
-        max_inputs: limits.max_inputs.min(wallet.max_inputs),
-        max_outputs: limits.max_outputs.min(wallet.max_outputs),
-        max_script_bytes: limits.max_script_bytes.min(wallet.max_script_bytes),
-        max_block_bytes: limits.max_block_bytes.min(wallet.max_block_bytes),
-        max_block_txs: limits.max_block_txs.min(wallet.max_block_txs),
-        max_header_bytes: limits.max_header_bytes.min(wallet.max_header_bytes),
-        max_parent_coinbase_bytes: limits
-            .max_parent_coinbase_bytes
-            .min(wallet.max_parent_coinbase_bytes),
-        max_merkle_branch_hashes: limits
-            .max_merkle_branch_hashes
-            .min(wallet.max_merkle_branch_hashes),
-        max_witness_items: limits.max_witness_items.min(wallet.max_witness_items),
-        max_witness_item_bytes: limits
-            .max_witness_item_bytes
-            .min(wallet.max_witness_item_bytes),
-        max_witness_bytes: limits.max_witness_bytes.min(wallet.max_witness_bytes),
-    }
-}

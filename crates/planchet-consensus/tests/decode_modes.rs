@@ -1,9 +1,10 @@
 //! The two decode policies, the Core-exact limits and Core's checks after
-//! the read. Every block here has a native (non-AuxPoW) header.
+//! the read, including the AuxPoW parent transaction.
 use planchet_consensus::{
     BlockCheckError, BlockRef, DecodeError, DecodeLimits, DecodeOptions, DecodePolicy, MAX_SIZE,
-    MerkleError, RejectReason, Strictness, TransactionIds, TxRef, check_block, check_block_witness,
-    check_transaction, merkle_root_and_mutation, merkle_root_checked,
+    MerkleError, RejectReason, Strictness, TransactionIds, TxRef, check::MAX_BLOCK_BASE_SIZE,
+    check_block, check_block_witness, check_transaction, header::BASE_HEADER_LEN,
+    merkle_root_and_mutation, merkle_root_checked,
 };
 use planchet_primitives::{Txid, sha256d};
 
@@ -20,6 +21,7 @@ const NATIVE_BLOCKS: &[&[u8]] = &[
     include_bytes!("fixtures/dogeos-regtest-433.bin"),
     include_bytes!("fixtures/dogeos-regtest-434.bin"),
 ];
+const AUXPOW: &[u8] = include_bytes!("fixtures/regtest-106-auxpow.bin");
 const VECTORS: &str = include_str!("fixtures/wire-txids-vectors.txt");
 
 fn hex(s: &str) -> Vec<u8> {
@@ -333,6 +335,106 @@ fn core_limits_accept_counts_beyond_the_wallet_budgets() {
     assert!(BlockRef::decode_exact(&raw, DecodeLimits::default()).is_err());
     let exact = BlockRef::decode_exact_with(&raw, core()).unwrap();
     assert_eq!(check_block(&exact), Ok(()));
+}
+
+/// Replace the parent transaction only. These checks do not validate PoW.
+fn auxpow_with_parent(parent: &[u8]) -> Vec<u8> {
+    let fixture = BlockRef::decode_exact_with(AUXPOW, core()).unwrap();
+    let old = fixture.header().auxpow().unwrap().coinbase();
+    let tail = &AUXPOW[BASE_HEADER_LEN + old.bytes().len()..];
+    [&AUXPOW[..BASE_HEADER_LEN], parent, tail].concat()
+}
+
+#[test]
+fn auxpow_uses_the_same_parent_budgets_in_both_policies() {
+    let outputs: Vec<(u64, &[u8])> = vec![(0, &[]); 100_001];
+    let raw = auxpow_with_parent(&tx(&[(null_prevout(), &[1, 1])], &outputs));
+    assert!(raw.len() < MAX_BLOCK_BASE_SIZE);
+    let wallet = DecodeLimits::default();
+    for policy in [DecodePolicy::default(), DecodePolicy::CoreExact] {
+        assert!(matches!(
+            BlockRef::decode_exact_with(&raw, DecodeOptions::new(policy, wallet)),
+            Err(DecodeError::LimitExceeded { limit: 100_000, .. })
+        ));
+    }
+    let strict_block = BlockRef::decode_exact_with(&raw, strict(Strictness::all())).unwrap();
+    let exact = BlockRef::decode_exact_with(&raw, core()).unwrap();
+    assert_eq!(strict_block.header(), exact.header());
+    assert_eq!(
+        exact.header().auxpow().unwrap().coinbase().output_count(),
+        100_001
+    );
+}
+
+#[test]
+fn auxpow_parent_shape_is_stricter_than_core() {
+    let raw = auxpow_with_parent(&spend(1));
+    let error = BlockRef::decode_exact_with(&raw, core()).unwrap_err();
+    assert_eq!(error, DecodeError::NotCoinbase);
+    assert!(error.is_stricter_than_core());
+}
+
+fn parent_with_witness(plain: &[u8], stack: &[u8]) -> Vec<u8> {
+    let locktime = plain.len() - 4;
+    [
+        &plain[..4],
+        &[0, 1],
+        &plain[4..locktime],
+        stack,
+        &plain[locktime..],
+    ]
+    .concat()
+}
+
+#[test]
+fn auxpow_core_counts_are_bounded_even_with_relaxed_byte_limits() {
+    let mut options = core();
+    options.limits.max_header_bytes = usize::MAX;
+    options.limits.max_parent_coinbase_bytes = usize::MAX;
+    let plain = coinbase();
+    // Only the CompactSize is needed. Core rejects it before reading any item.
+    let mut count = Vec::new();
+    compact(MAX_SIZE + 1, &mut count);
+    let raw = auxpow_with_parent(&parent_with_witness(&plain, &count));
+    assert_eq!(
+        BlockRef::decode_exact_with(&raw, options).unwrap_err(),
+        DecodeError::SizeTooLarge {
+            offset: plain.len() - 4 + 2
+        }
+    );
+
+    // The branch count follows the parent transaction and its block hash.
+    options.limits.max_merkle_branch_hashes = usize::MAX;
+    let mut raw = auxpow_with_parent(&plain);
+    let branch = plain.len() + 32;
+    let start = BASE_HEADER_LEN + branch;
+    raw[start..start + count.len()].copy_from_slice(&count);
+    assert_eq!(
+        BlockRef::decode_exact_with(&raw, options).unwrap_err(),
+        DecodeError::SizeTooLarge { offset: branch }
+    );
+}
+
+#[test]
+fn auxpow_base_size_excludes_only_the_parent_witness_encoding() {
+    let parent = |n| tx(&[(null_prevout(), &[1, 1])], &[(0, &vec![0; n])]);
+    // Growing the output script from empty to nearly 1 MB adds four length bytes.
+    let overhead = auxpow_with_parent(&parent(0)).len() + 4;
+    for base_size in [MAX_BLOCK_BASE_SIZE, MAX_BLOCK_BASE_SIZE + 1] {
+        let plain = parent(base_size - overhead);
+        assert_eq!(auxpow_with_parent(&plain).len(), base_size);
+        // Both a zero-element stack and a nonempty stack carry marker and flags.
+        for stack in [&[0][..], &[1, 1, 42]] {
+            let raw = auxpow_with_parent(&parent_with_witness(&plain, stack));
+            let block = BlockRef::decode_exact_with(&raw, core()).unwrap();
+            let result = check_block(&block).map_err(|error| error.reason);
+            if base_size == MAX_BLOCK_BASE_SIZE {
+                assert_eq!(result, Ok(()));
+            } else {
+                assert_eq!(result, Err(RejectReason::BlockLength));
+            }
+        }
+    }
 }
 
 #[test]
@@ -706,16 +808,13 @@ fn strict_acceptance_implies_core_exact_acceptance() {
 fn strict_block_acceptance_implies_core_exact_acceptance() {
     let mut rng = Rng(0x2545_f491_4f6c_dd1d);
     let mut seeds: Vec<Vec<u8>> = NATIVE_BLOCKS.iter().map(|b| b.to_vec()).collect();
+    seeds.push(AUXPOW.to_vec());
     seeds.push(block(&[coinbase(), vectors()[1].1.clone()], true));
     seeds.push(block(&[hex("01000000000000000000")], false));
     let mut accepted = [0usize; 2];
     for round in 0..20_000 {
         let seed = &seeds[round % seeds.len()];
-        let mut bytes = mutate(&mut rng, seed);
-        // Keep every header native: clear the AuxPoW version flag.
-        if bytes.len() > 1 {
-            bytes[1] &= !1;
-        }
+        let bytes = mutate(&mut rng, seed);
         let exact = BlockRef::decode_exact_with(&bytes, core());
         accepted[usize::from(exact.is_ok())] += 1;
         for s in strictnesses() {

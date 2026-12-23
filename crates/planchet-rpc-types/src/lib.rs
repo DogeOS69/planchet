@@ -634,7 +634,7 @@ mod tests {
     #[test]
     fn calculated_root_matches_captured_ids_in_both_representations() {
         let mut block = Block::deserialize_full(&mut serde_json::Deserializer::from_str(
-            include_str!("../../planchet-provider/tests/fixtures/regtest-115-verbose.json"),
+            include_str!("../tests/fixtures/regtest-115-verbose.json"),
         ))
         .unwrap();
         let expected = block.header.merkleroot;
@@ -657,10 +657,9 @@ mod tests {
     fn calculated_root_handles_odd_tail_empty_and_mutated_siblings() {
         use planchet_consensus::MerkleError;
 
-        let header: BlockHeader = serde_json::from_str(include_str!(
-            "../../planchet-provider/tests/fixtures/regtest-115-verbose.json"
-        ))
-        .unwrap();
+        let header: BlockHeader =
+            serde_json::from_str(include_str!("../tests/fixtures/regtest-115-verbose.json"))
+                .unwrap();
         let a = ID.parse().unwrap();
         let b = OTHER.parse().unwrap();
         // Independently frozen with Python hashlib double-SHA256 over wire-order

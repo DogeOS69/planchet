@@ -1,9 +1,11 @@
 [package]
-publish.workspace = true
 name = "planchet-consensus"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 description = "Bounded zero-copy Dogecoin transaction, AuxPoW header and block decoding"
 
 [features]
@@ -15,8 +17,8 @@ keccak = ["planchet-primitives/keccak"]
 crypto-backend = ["planchet-primitives/crypto-backend"]
 
 [dependencies]
-planchet-primitives = { path = "../planchet-primitives", default-features = false }
+planchet-primitives.workspace = true
 scrypt = { version = "0.11.0", optional = true, default-features = false }
 
 [dev-dependencies]
-planchet-crypto = { path = "../planchet-crypto", default-features = false }
+planchet-crypto.workspace = true

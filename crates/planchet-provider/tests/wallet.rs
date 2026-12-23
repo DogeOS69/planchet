@@ -459,10 +459,8 @@ async fn isolated_regtest_watch_import_read_and_rescan() {
 }
 
 // Exact Core 1.14.9 no-txindex wallet captures; preserve decimal source tokens.
-const OWNED_TRANSACTION: &str =
-    include_str!("../../planchet-rpc-types/tests/fixtures/wallet-read-native-owned.json");
-const WATCH_TRANSACTION: &str =
-    include_str!("../../planchet-rpc-types/tests/fixtures/wallet-read-native-watch-only.json");
+const OWNED_TRANSACTION: &str = include_str!("fixtures/wallet-read-native-owned.json");
+const WATCH_TRANSACTION: &str = include_str!("fixtures/wallet-read-native-watch-only.json");
 const OWNED_TXID: &str = "28cfa11a9744c5ae9a107e41eed8b95ab8d4b919eb93547224dd1ccf889181ed";
 const WATCH_TXID: &str = "752377a12ce09f9e1fc80d6d130c0fb7ca861998dd454997a2886c1471e3e0a3";
 const CREATION_BLOCK: &str = "5d6a951e10b113cd701bba676ed5701b86784a7a1a0b71fe53554da8cd660070";
@@ -629,7 +627,7 @@ async fn wallet_transaction_checks_identity_and_canonical_bytes_without_extra_ca
     use planchet_provider::types::TransactionBytesError;
     use std::error::Error as _;
     let good = wallet_transaction();
-    let vectors = include_str!("../../planchet-consensus/tests/fixtures/wire-txids-vectors.txt");
+    let vectors = include_str!("fixtures/wire-txids-vectors.txt");
     let legacy: Vec<_> = vectors.lines().next().unwrap().split_whitespace().collect();
     let noncanonical: Vec<_> = vectors.lines().nth(2).unwrap().split_whitespace().collect();
     // Each byte oracle carries its own reported/requested ID explicitly.
@@ -696,7 +694,7 @@ async fn wallet_transaction_checks_identity_and_canonical_bytes_without_extra_ca
 async fn wallet_transaction_retains_returned_serialization_with_or_without_witness() {
     // Core-checked wire identity vectors model either RPC serialization setting;
     // their IDs are explicit, independent of the native wallet capture's ID.
-    for line in include_str!("../../planchet-consensus/tests/fixtures/wire-txids-vectors.txt")
+    for line in include_str!("fixtures/wire-txids-vectors.txt")
         .lines()
         .take(2)
     {

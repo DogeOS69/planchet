@@ -1,9 +1,8 @@
 # planchet
 
-Pure Rust Dogecoin libraries in a shared Cargo workspace. Rust **2024**, MSRV
-**1.91**, version **0.1.0**. The project release license is **pending**; every
-package inherits `publish = false` for local pre-release use. Third-party
-fixtures retain their original licenses, copyright notices and provenance.
+Pure Rust Dogecoin libraries in a shared Cargo workspace. Planchet
+**0.0.0-alpha.0** uses Rust **2024** and requires Rust **1.91** or later.
+The public API may change during the alpha.
 
 The `planchet` crate is the facade. Types live once in their owning leaf crates
 and are reexported by the facade; a leaf never depends on the facade. This is an
@@ -11,11 +10,11 @@ initial implementation, not a complete Dogecoin consensus validator or wallet.
 
 ## Quick start
 
-During development, use the local facade:
+Add the alpha release to your `Cargo.toml`.
 
 ```toml
 [dependencies]
-planchet = { path = "/path/to/planchet/crates/planchet" }
+planchet = "0.0.0-alpha.0"
 ```
 
 Amounts are integer koinu (100,000,000 per DOGE), never floating point:
@@ -111,7 +110,7 @@ No facade `serde` feature is currently provided.
 Portable host or WASM consumers opt into just the needed algorithms:
 
 ```toml
-planchet = { path = "/path/to/planchet/crates/planchet", default-features = false, features = ["keccak", "k256", "p256"] }
+planchet = { version = "0.0.0-alpha.0", default-features = false, features = ["keccak", "k256", "p256"] }
 ```
 
 ```rust
@@ -142,7 +141,7 @@ uses RustCrypto; provider installation does not change signing or DER/low-S poli
 Enable `crypto-backend` to install a provider through the public facade:
 
 ```toml
-planchet = { path = "/path/to/planchet/crates/planchet", default-features = false, features = ["crypto-backend"] }
+planchet = { version = "0.0.0-alpha.0", default-features = false, features = ["crypto-backend"] }
 ```
 
 Registration alone selects no optional algorithms: SHA-256 remains available
@@ -304,3 +303,10 @@ without `crypto-backend`; it checks the exact signed bytes, txid and fee,
 strict-DER/high-S rejection, default software methods and custom verifier
 rejection without PSBT mutation. Fixture provenance is in
 [`crates/planchet/tests/data/README.md`](crates/planchet/tests/data/README.md).
+
+## License
+
+You may use Planchet under either the [MIT License](LICENSE-MIT) or the
+[Apache License, Version 2.0](LICENSE-APACHE), at your option.
+Third-party fixtures retain their original licenses and copyright notices.
+See the fixture documentation in each crate for provenance.

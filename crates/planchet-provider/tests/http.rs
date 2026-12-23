@@ -1994,8 +1994,7 @@ async fn wallet_transaction_uses_configured_http_client_once() {
         #[serde(borrow)]
         result: &'a serde_json::value::RawValue,
     }
-    let capture =
-        include_str!("../../planchet-rpc-types/tests/fixtures/wallet-read-native-watch-only.json");
+    let capture = include_str!("fixtures/wallet-read-native-watch-only.json");
     let result = serde_json::from_str::<Envelope<'_>>(capture)
         .unwrap()
         .result

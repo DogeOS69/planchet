@@ -25,8 +25,7 @@ and AuxPoW fields. Child transactions omit hex and weight. Original decimal
 tokens are retained verbatim.
 
 No Core implementation code is copied here. Dogecoin Core source retains its MIT
-license; the project release license for newly written tests and fake-server
-code remains pending.
+license. Planchet tests and fake-server code use `MIT OR Apache-2.0`.
 
 
 ## Canonical broadcast qualification

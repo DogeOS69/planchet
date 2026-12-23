@@ -22,7 +22,7 @@ fn hex(bytes: &[u8]) -> String {
 // These identities were recorded independently with Core 1.14.9, rather than
 // derived with the implementation under test. The witness is on input 1 of 2.
 fn vector(name: &str) -> (Vec<u8>, Txid, String) {
-    let line = include_str!("../../planchet-consensus/tests/fixtures/wire-txids-vectors.txt")
+    let line = include_str!("fixtures/wire-txids-vectors.txt")
         .lines()
         .find(|line| line.split_whitespace().next() == Some(name))
         .unwrap();

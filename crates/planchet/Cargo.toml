@@ -1,9 +1,11 @@
 [package]
-publish.workspace = true
 name = "planchet"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 description = "Pure Rust Dogecoin primitives, consensus, RPC, PSBT and signing facade"
 readme = "../../README.md"
 
@@ -25,11 +27,11 @@ k256 = ["dep:planchet-crypto", "planchet-crypto/k256"]
 p256 = ["dep:planchet-crypto", "planchet-crypto/p256"]
 
 [dependencies]
-planchet-primitives = { version = "0.1.0", path = "../planchet-primitives", default-features = false }
-planchet-consensus = { version = "0.1.0", path = "../planchet-consensus", default-features = false }
-planchet-rpc-types = { version = "0.1.0", path = "../planchet-rpc-types", default-features = false, optional = true }
-planchet-transport = { version = "0.1.0", path = "../planchet-transport", default-features = false, optional = true }
-planchet-provider = { version = "0.1.0", path = "../planchet-provider", default-features = false, optional = true }
-planchet-psbt = { version = "0.1.0", path = "../planchet-psbt", default-features = false, optional = true }
-planchet-signer = { version = "0.1.0", path = "../planchet-signer", default-features = false, optional = true }
-planchet-crypto = { version = "0.1.0", path = "../planchet-crypto", default-features = false, optional = true }
+planchet-primitives.workspace = true
+planchet-consensus.workspace = true
+planchet-rpc-types = { workspace = true, optional = true }
+planchet-transport = { workspace = true, optional = true }
+planchet-provider = { workspace = true, optional = true }
+planchet-psbt = { workspace = true, optional = true }
+planchet-signer = { workspace = true, optional = true }
+planchet-crypto = { workspace = true, optional = true }

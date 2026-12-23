@@ -1,9 +1,11 @@
 [package]
-publish.workspace = true
 name = "planchet-psbt"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
 description = "Byte-preserving BIP174 v0 maps and checked offline legacy P2PKH payments"
 
 [features]
@@ -13,9 +15,9 @@ std = ["alloc"]
 crypto-backend = ["planchet-crypto/crypto-backend", "planchet-primitives/crypto-backend", "planchet-consensus/crypto-backend"]
 
 [dependencies]
-planchet-primitives = { path = "../planchet-primitives", default-features = false }
-planchet-consensus = { path = "../planchet-consensus", default-features = false }
-planchet-crypto = { path = "../planchet-crypto", default-features = false, optional = true }
+planchet-primitives.workspace = true
+planchet-consensus.workspace = true
+planchet-crypto = { workspace = true, optional = true }
 k256 = { version = "0.13.4", default-features = false, features = ["ecdsa"], optional = true }
 
 [dev-dependencies]

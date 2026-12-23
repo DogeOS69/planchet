@@ -1,8 +1,8 @@
 # planchet-transport
 
-Host/std transport seam for Rust 2024 / MSRV 1.91. Project release license
-is pending. Default features are empty. `http` enables pinned reqwest
-0.12.28 with `default-features = false` and no additional reqwest features.
+Host/std transport seam for Rust 2024 / MSRV 1.91. Default features are empty.
+`http` enables pinned reqwest 0.12.28 with `default-features = false` and no
+additional reqwest features.
 Tokio supplies asynchronous deadlines and concurrency permits. The default
 dependency graph has no TLS backend. With `http`, the crate re-exports `reqwest`
 for its public builder and URL types.
@@ -57,8 +57,7 @@ timeout or HTTPS-only policy, can still apply. Both routes use the same executor
 and the same redacted diagnostics, JSON POSTs, bounded body reads and concurrency
 permits.
 
-For example, an application beside a checkout named `planchet` can select TLS in
-its own manifest (adjust the path for your checkout):
+An application can select TLS in its own manifest.
 
 ```toml
 [package]
@@ -67,7 +66,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-planchet-transport = { path = "../planchet/crates/planchet-transport", features = ["http"] }
+planchet-transport = { version = "0.0.0-alpha.0", features = ["http"] }
 reqwest = { version = "=0.12.28", default-features = false, features = ["rustls-tls"] }
 ```
 

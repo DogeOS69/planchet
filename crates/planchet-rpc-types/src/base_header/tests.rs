@@ -27,12 +27,9 @@ const AUXPOW: &str = r#"{
     "previousblockhash":"76189b4a0ef2e424c6a45972da5636733c60972e52f21944948d0332cfda707c",
     "difficulty":1,"chainwork":"00"
 }"#;
-const GENESIS_BYTES: &[u8] =
-    include_bytes!("../../../planchet-consensus/tests/fixtures/mainnet-genesis.bin");
-const ORDINARY_BYTES: &[u8] =
-    include_bytes!("../../../planchet-consensus/tests/fixtures/regtest-105.bin");
-const AUXPOW_BYTES: &[u8] =
-    include_bytes!("../../../planchet-consensus/tests/fixtures/regtest-106-auxpow.bin");
+const GENESIS_BYTES: &[u8] = include_bytes!("../../tests/fixtures/mainnet-genesis.bin");
+const ORDINARY_BYTES: &[u8] = include_bytes!("../../tests/fixtures/regtest-105.bin");
+const AUXPOW_BYTES: &[u8] = include_bytes!("../../tests/fixtures/regtest-106-auxpow.bin");
 
 fn rpc(json: &str) -> BlockHeader {
     serde_json::from_str(json).unwrap()

@@ -347,10 +347,8 @@ fn rfc6979_p256_sha256_sample_high_s() {
 fn wycheproof_compact_verification() {
     // Reuse the independently frozen corpus; DER is decoded only to translate
     // existing fixtures to this API. DER acceptance remains the caller's job.
-    let data: serde_json::Value = serde_json::from_str(include_str!(
-        "../../planchet-signer/tests/data/wycheproof.json"
-    ))
-    .unwrap();
+    let data: serde_json::Value =
+        serde_json::from_str(include_str!("data/wycheproof.json")).unwrap();
     let decode = |s: &str| -> Vec<u8> {
         s.as_bytes()
             .chunks_exact(2)

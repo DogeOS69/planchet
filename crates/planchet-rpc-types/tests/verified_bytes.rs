@@ -5,7 +5,7 @@ use planchet_primitives::{Txid, Wtxid, sha256d};
 use planchet_rpc_types::{BlockTransaction, TransactionBytesError};
 
 fn observations() -> Vec<BlockTransaction> {
-    include_str!("../../planchet-consensus/tests/fixtures/wire-txids-vectors.txt")
+    include_str!("fixtures/wire-txids-vectors.txt")
         .lines()
         .map(|line| {
             let fields: Vec<_> = line.split_whitespace().collect();

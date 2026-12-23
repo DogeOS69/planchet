@@ -12,6 +12,12 @@
 //! difficulty, parent-chain commitments, or complete AuxPoW/chain consensus.
 //! Limits are application budgets, not network consensus constants.
 //!
+//! Each decoder of block transactions and blocks has a `_with` sibling that
+//! takes [`DecodeOptions`]. The default [`DecodePolicy::Strict`] is what the
+//! decoders without `_with` use. [`DecodePolicy::CoreExact`] with
+//! [`DecodeLimits::core`] accepts what Dogecoin Core 1.14.9's network reader
+//! accepts; a node uses it, followed by the checks of [`check`].
+//!
 //! ```
 //! use planchet_consensus::{BlockRef, DecodeLimits};
 //! use planchet_primitives::BlockHash;
@@ -36,12 +42,14 @@ extern crate alloc;
 
 pub mod block;
 pub mod borrowed;
+pub mod check;
 pub mod compact_size;
 pub mod decode;
 pub mod header;
 pub mod inclusion;
 pub mod merkle;
 pub mod pow;
+mod scan;
 pub mod script;
 #[cfg(feature = "alloc")]
 pub mod sighash;
@@ -50,14 +58,17 @@ pub mod transaction;
 pub mod wire;
 
 pub use block::{BlockIntegrityError, BlockRef, Transactions, Txids};
-pub use borrowed::{Inputs, Outputs, TxInRef, TxOutRef, TxRef};
-pub use decode::{DecodeError, DecodeLimits};
+pub use borrowed::{Inputs, Outputs, TxInRef, TxOutRef, TxRef, Witness, Witnesses};
+pub use check::{
+    BlockCheckError, RejectReason, check_block, check_block_witness, check_transaction,
+};
+pub use decode::{DecodeError, DecodeLimits, DecodeOptions, DecodePolicy, MAX_SIZE, Strictness};
 pub use header::{AuxPowRef, BaseHeader, MerkleBranch, ParentCoinbaseRef, WireHeader};
 pub use inclusion::{
     InclusionError, MatchedTransactions, MerkleBlockRef, PartialMerkleError, PartialMerkleTreeRef,
     VerifiedPartialMerkleTree, verify_inclusion,
 };
-pub use merkle::{MerkleError, merkle_root_checked};
+pub use merkle::{MerkleError, merkle_root_and_mutation, merkle_root_checked};
 #[cfg(feature = "alloc")]
 pub use transaction::TxOut;
 pub use wire::{CanonicalTransactionError, TransactionIds};

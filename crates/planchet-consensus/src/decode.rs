@@ -1,8 +1,156 @@
-//! Resource budgets and errors shared by wire decoders.
+//! Decode policies, resource budgets and errors shared by wire decoders.
 use core::fmt;
+
+/// Dogecoin Core's largest serialized count or length (`MAX_SIZE`, 0x02000000).
+/// Core's `ReadCompactSize` rejects any larger value while reading.
+pub const MAX_SIZE: usize = 0x0200_0000;
+
+/// What a decoder accepts. Resource budgets are separate ([`DecodeLimits`]).
+///
+/// The policy is a value, not a feature: both modes use one scan, and the
+/// strict mode adds tests to it. A node uses [`DecodePolicy::CoreExact`] with
+/// [`DecodeLimits::core`]; a wallet keeps the default.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum DecodePolicy {
+    /// Accept exactly the bytes that Dogecoin Core 1.14.9 reads from the
+    /// network, and return what Core decodes. A successful decode is a read,
+    /// not a validity check: see [`crate::check`] for Core's checks after the
+    /// read. A failure is a read error and says nothing about block validity.
+    CoreExact,
+    /// Accept a documented subset of [`DecodePolicy::CoreExact`]: every input
+    /// accepted here is accepted by `CoreExact` with the same fields and the
+    /// same consumed length, provided the budgets lie within the Core-exact
+    /// envelope ([`DecodeLimits::core`]). The default.
+    Strict(Strictness),
+}
+
+impl Default for DecodePolicy {
+    fn default() -> Self {
+        Self::Strict(Strictness::default())
+    }
+}
+
+/// One field for each documented rule by which [`DecodePolicy::Strict`]
+/// accepts less than [`DecodePolicy::CoreExact`].
+///
+/// [`Strictness::default`] sets every field, the behaviour of the existing
+/// decoders. Clearing one field accepts what Core's reader accepts for that
+/// rule alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Strictness {
+    /// A block transaction uses the legacy form: no marker and flags, no
+    /// witness stacks. Rejection reports [`DecodeError::WitnessNotAllowed`].
+    /// Core's reader also accepts the extended form in a block. This field
+    /// concerns block transactions ([`crate::TxRef`], [`crate::BlockRef`]);
+    /// [`crate::TransactionIds`] accepts both forms in every policy.
+    pub legacy_block_transactions: bool,
+    /// A transaction has an input and a block has a transaction. Rejection
+    /// reports [`DecodeError::MissingInputs`] or [`DecodeError::EmptyBlock`].
+    /// Core's reader accepts both empty lists; Core's `CheckTransaction` and
+    /// `CheckBlock` reject them after the read
+    /// ([`crate::check::check_transaction`], [`crate::check::check_block`]).
+    pub nonempty_lists: bool,
+}
+
+impl Default for Strictness {
+    fn default() -> Self {
+        Self::all()
+    }
+}
+
+impl Strictness {
+    /// Every field set: the behaviour of the existing decoders.
+    pub const fn all() -> Self {
+        Self {
+            legacy_block_transactions: true,
+            nonempty_lists: true,
+        }
+    }
+    /// No field set. With [`DecodeLimits::core`], this accepts what
+    /// [`DecodePolicy::CoreExact`] accepts, but is still reported as strict.
+    pub const fn none() -> Self {
+        Self {
+            legacy_block_transactions: false,
+            nonempty_lists: false,
+        }
+    }
+}
+
+/// A decode policy with its resource budgets, for the `_with` decoders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct DecodeOptions {
+    pub policy: DecodePolicy,
+    pub limits: DecodeLimits,
+}
+
+impl Default for DecodeOptions {
+    /// The strict policy and the wallet budgets: the existing decoders.
+    fn default() -> Self {
+        Self::new(DecodePolicy::default(), DecodeLimits::default())
+    }
+}
+
+impl DecodeOptions {
+    pub const fn new(policy: DecodePolicy, limits: DecodeLimits) -> Self {
+        Self { policy, limits }
+    }
+    /// The strict policy with the given budgets: what the decoders without
+    /// `_with` use.
+    pub fn strict(limits: DecodeLimits) -> Self {
+        Self::new(DecodePolicy::default(), limits)
+    }
+    /// [`DecodePolicy::CoreExact`] with [`DecodeLimits::core`]: what a node uses.
+    /// The caller still bounds the input, for example to 4,000,000 bytes for
+    /// a network message (Core's `MAX_PROTOCOL_MESSAGE_LENGTH`).
+    pub fn core_exact() -> Self {
+        Self::new(DecodePolicy::CoreExact, DecodeLimits::core())
+    }
+}
+
+/// The rules of one transaction scan, resolved from a policy.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct TxRules {
+    /// Reject counts above [`MAX_SIZE`] as Core's reader does.
+    pub core_sizes: bool,
+    pub legacy_only: bool,
+    pub nonempty_inputs: bool,
+}
+
+impl TxRules {
+    /// Rules for a transaction in a block (`TxRef`, `BlockRef`).
+    pub(crate) fn block(policy: DecodePolicy) -> Self {
+        match policy {
+            DecodePolicy::CoreExact => Self {
+                core_sizes: true,
+                legacy_only: false,
+                nonempty_inputs: false,
+            },
+            DecodePolicy::Strict(s) => Self {
+                core_sizes: false,
+                legacy_only: s.legacy_block_transactions,
+                nonempty_inputs: s.nonempty_lists,
+            },
+        }
+    }
+    /// Rules for a standalone signed transaction (`TransactionIds`), which
+    /// accepts both serialization forms in every policy.
+    pub(crate) fn standalone(policy: DecodePolicy) -> Self {
+        Self {
+            legacy_only: false,
+            ..Self::block(policy)
+        }
+    }
+}
 
 /// Explicit application budgets. Every byte/count limit is checked before use.
 /// Prefix decoders bound the consumed object, not the supplied suffix.
+///
+/// [`DecodeLimits::default`] holds wallet budgets. [`DecodeLimits::core`]
+/// holds the envelope of Core's reader. An input beyond a budget gives
+/// [`DecodeError::LimitExceeded`], which is not a read error of Core.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DecodeLimits {
     pub max_tx_bytes: usize,
@@ -40,9 +188,37 @@ impl Default for DecodeLimits {
     }
 }
 
+impl DecodeLimits {
+    /// The envelope of Dogecoin Core 1.14.9's reader for transactions and
+    /// blocks: each count and length is at most [`MAX_SIZE`], and the bytes
+    /// are bounded by the length of the input alone. The caller bounds the
+    /// input; Core's `CheckBlock` applies the block size limit after the read
+    /// ([`crate::check::check_block`]).
+    ///
+    /// The AuxPoW header fields keep their [`DecodeLimits::default`] budgets:
+    /// AuxPoW headers are decoded by the same strict reader in every policy.
+    pub const fn core() -> Self {
+        Self {
+            max_tx_bytes: usize::MAX,
+            max_inputs: MAX_SIZE,
+            max_outputs: MAX_SIZE,
+            max_script_bytes: MAX_SIZE,
+            max_block_bytes: usize::MAX,
+            max_block_txs: MAX_SIZE,
+            max_header_bytes: 4_100_000,
+            max_parent_coinbase_bytes: 4_000_000,
+            max_merkle_branch_hashes: 32,
+            max_witness_items: usize::MAX,
+            max_witness_item_bytes: MAX_SIZE,
+            max_witness_bytes: usize::MAX,
+        }
+    }
+}
+
 /// Byte offsets are relative to the object being decoded (a nested transaction
 /// has its own origin). Output value bits are preserved without monetary checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum DecodeError {
     UnexpectedEof {
         offset: usize,
@@ -72,6 +248,27 @@ pub enum DecodeError {
         needed: usize,
         available: usize,
     },
+    /// A count or length above [`MAX_SIZE`], which Core's reader rejects
+    /// ("size too large"). Reported under [`DecodePolicy::CoreExact`].
+    SizeTooLarge {
+        offset: usize,
+    },
+}
+
+impl DecodeError {
+    /// True when the error comes from a strict rule or a budget, so Core's
+    /// reader may still accept the bytes: [`Self::WitnessNotAllowed`],
+    /// [`Self::MissingInputs`], [`Self::EmptyBlock`] and
+    /// [`Self::LimitExceeded`]. Every other error is a read error of Core.
+    pub fn is_stricter_than_core(&self) -> bool {
+        matches!(
+            self,
+            Self::WitnessNotAllowed
+                | Self::MissingInputs
+                | Self::EmptyBlock
+                | Self::LimitExceeded { .. }
+        )
+    }
 }
 
 impl fmt::Display for DecodeError {
@@ -97,6 +294,9 @@ impl fmt::Display for DecodeError {
             Self::EmptyBlock => f.write_str("block has no transactions"),
             Self::BufferTooSmall { needed, available } => {
                 write!(f, "need {needed} output bytes, have {available}")
+            }
+            Self::SizeTooLarge { offset } => {
+                write!(f, "size above MAX_SIZE at byte {offset}")
             }
         }
     }

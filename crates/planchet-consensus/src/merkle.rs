@@ -73,3 +73,46 @@ pub fn merkle_root_checked(
     }
     Ok(MerkleRoot::from_wire_bytes(node))
 }
+
+/// The transaction Merkle root and mutation flag of Core's `ComputeMerkleRoot`.
+///
+/// Unlike [`merkle_root_checked`], equal real siblings do not stop the fold:
+/// the root is computed in full and the flag reports them, so that a caller
+/// can compare the root first, as Core's `CheckBlock` does. No leaves give
+/// the zero root and no mutation, as in Core. O(n) hashes, fixed stack.
+pub fn merkle_root_and_mutation(
+    txids: impl IntoIterator<Item = Txid>,
+) -> Result<(MerkleRoot, bool), MerkleError> {
+    let mut inner = [[0u8; 32]; usize::BITS as usize];
+    let mut count = 0usize;
+    let mut mutated = false;
+    for txid in txids {
+        let mut node = txid.to_wire_bytes();
+        count = count.checked_add(1).ok_or(MerkleError::TooManyLeaves)?;
+        let mut level = 0;
+        while count & (1 << level) == 0 {
+            mutated |= inner[level] == node;
+            node = pair(inner[level], node);
+            level += 1;
+        }
+        inner[level] = node;
+    }
+    if count == 0 {
+        return Ok((MerkleRoot::from_wire_bytes([0; 32]), false));
+    }
+    let mut level = count.trailing_zeros() as usize;
+    let mut node = inner[level];
+    // Fold from the lowest occupied level, pairing an odd tail with itself.
+    // u128 keeps every shift and sum representable up to level 64.
+    let mut covered = count as u128;
+    while covered != 1u128 << level {
+        node = pair(node, node);
+        covered += 1u128 << level;
+        level += 1;
+        while covered & (1u128 << level) == 0 {
+            node = pair(inner[level], node);
+            level += 1;
+        }
+    }
+    Ok((MerkleRoot::from_wire_bytes(node), mutated))
+}

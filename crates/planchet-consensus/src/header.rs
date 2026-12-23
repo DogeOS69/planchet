@@ -1,6 +1,6 @@
 //! Native 80-byte headers and complete borrowed AuxPoW wire headers.
 use crate::{
-    DecodeError, DecodeLimits, Inputs, Outputs,
+    DecodeError, DecodeLimits, DecodeOptions, Inputs, Outputs,
     borrowed::{Layout, inputs, outputs, scan_body},
     decode::{Cursor, bound, exact},
 };
@@ -77,13 +77,20 @@ impl<'a> WireHeader<'a> {
         bytes: &'a [u8],
         limits: DecodeLimits,
     ) -> Result<(Self, usize), DecodeError> {
+        Self::decode_prefix_with(bytes, DecodeOptions::strict(limits))
+    }
+    pub(crate) fn decode_prefix_with(
+        bytes: &'a [u8],
+        options: DecodeOptions,
+    ) -> Result<(Self, usize), DecodeError> {
+        let limits = options.limits;
         bound(BASE_HEADER_LEN, limits.max_header_bytes, "header bytes")?;
         let (base, mut consumed) = BaseHeader::decode_prefix(bytes)?;
         let auxpow = if base.is_auxpow() {
             // Restrict the parser's input to the total header budget before
             // parsing a variable-size parent coinbase or either branch.
             let end = bytes.len().min(limits.max_header_bytes);
-            let (auxpow, size) = AuxPowRef::decode_prefix(&bytes[consumed..end], limits)?;
+            let (auxpow, size) = AuxPowRef::decode_prefix_with(&bytes[consumed..end], options)?;
             consumed = consumed
                 .checked_add(size)
                 .ok_or(DecodeError::LengthOverflow { offset: consumed })?;
@@ -190,9 +197,17 @@ impl<'a> AuxPowRef<'a> {
         bytes: &'a [u8],
         limits: DecodeLimits,
     ) -> Result<(Self, usize), DecodeError> {
+        Self::decode_prefix_with(bytes, DecodeOptions::strict(limits))
+    }
+    fn decode_prefix_with(
+        bytes: &'a [u8],
+        options: DecodeOptions,
+    ) -> Result<(Self, usize), DecodeError> {
+        let limits = options.limits;
         let capped = &bytes[..bytes.len().min(limits.max_header_bytes)];
-        let (coinbase, size) = ParentCoinbaseRef::decode_prefix(capped, limits)?;
-        let mut c = Cursor::new(capped, limits.max_header_bytes, "AuxPoW bytes");
+        let (coinbase, size) = ParentCoinbaseRef::decode_prefix_with(capped, options)?;
+        let mut c = Cursor::new(capped, limits.max_header_bytes, "AuxPoW bytes")
+            .with_policy(options.policy);
         c.take(size)?;
         let parent_block_hash = BlockHash::from_wire_bytes(c.array()?);
         let coinbase_branch = MerkleBranch::decode(&mut c, limits)?;
@@ -268,11 +283,19 @@ impl<'a> ParentCoinbaseRef<'a> {
         bytes: &'a [u8],
         limits: DecodeLimits,
     ) -> Result<(Self, usize), DecodeError> {
+        Self::decode_prefix_with(bytes, DecodeOptions::strict(limits))
+    }
+    fn decode_prefix_with(
+        bytes: &'a [u8],
+        options: DecodeOptions,
+    ) -> Result<(Self, usize), DecodeError> {
+        let limits = options.limits;
         let mut c = Cursor::new(
             bytes,
             limits.max_parent_coinbase_bytes,
             "parent coinbase bytes",
-        );
+        )
+        .with_policy(options.policy);
         c.take(4)?;
         let mut body_start = c.pos;
         let mut count = c.count(limits.max_inputs, "parent inputs")?;

@@ -47,7 +47,7 @@ signatures and their behaviour: they use `DecodePolicy::Strict(Strictness::defau
 
 | Policy | Accepts | For |
 | --- | --- | --- |
-| `DecodePolicy::CoreExact` | Exactly the bytes that Dogecoin Core 1.14.9's network reader accepts, with Core's decoded fields and consumed length | A node |
+| `DecodePolicy::CoreExact` | Dogecoin Core 1.14.9's network format for transactions and block transaction lists, with Core's decoded fields and consumed length | A node |
 | `DecodePolicy::Strict(s)` (default) | A documented subset of `CoreExact` | A wallet |
 
 Each field of `Strictness` is one rule of the strict subset:
@@ -57,15 +57,23 @@ Each field of `Strictness` is one rule of the strict subset:
 | `legacy_block_transactions` | A block transaction uses the legacy form (`WitnessNotAllowed`) | Also reads the extended form (marker and flags `00 01`, witness stacks) |
 | `nonempty_lists` | A transaction has an input (`MissingInputs`), a block has a transaction (`EmptyBlock`) | Reads both empty lists, including flags `00` after an empty input list; `CheckTransaction` and `CheckBlock` reject them later |
 
-`DecodeLimits::default()` holds wallet budgets. `DecodeLimits::core()` holds
-the envelope of Core's reader: each count at most `MAX_SIZE` (`0x02000000`),
-and bytes bounded by the input alone. The caller bounds the input, for example
-to 4,000,000 bytes for a network message. Under `CoreExact`, a count above
-`MAX_SIZE` is `DecodeError::SizeTooLarge`, a read error of Core.
+`DecodeLimits::default()` holds wallet budgets. For transactions and block
+transaction lists, `DecodeLimits::core()` allows each count up to `MAX_SIZE`
+(`0x02000000`) and bounds the bytes by the input alone. The caller bounds the
+input, for example to 4,000,000 bytes for a network message. Under `CoreExact`,
+a count above `MAX_SIZE` is `DecodeError::SizeTooLarge`, including in the
+AuxPoW trailer, even if the caller raises the corresponding budget.
+
+Both policies pass the caller's limits to `WireHeader`. For AuxPoW,
+`DecodeLimits::core()` retains the default header size, parent coinbase size
+and Merkle branch limits. The parent shares the transaction output, script and
+witness budgets. Both policies require a single null-outpoint input in the
+parent, a stricter rule than Core's network reader applies.
+
 `DecodeError::is_stricter_than_core()` is true for `WitnessNotAllowed`,
-`MissingInputs`, `EmptyBlock` and `LimitExceeded`: Core's reader may still
-accept those bytes. Every strict acceptance with budgets inside the Core-exact
-envelope is a Core-exact acceptance with equal fields.
+`MissingInputs`, `EmptyBlock`, `NotCoinbase` and `LimitExceeded`. Core's reader
+may still accept those bytes. Every strict acceptance with budgets inside the
+Core-exact envelope is a Core-exact acceptance with equal fields.
 
 A Core-exact read is not a validity check, and a read error says nothing about
 the validity of a block. The `check` module runs Core's checks after the read,
@@ -76,6 +84,8 @@ flag and misbehaviour score:
 - `check_block`: `CheckBlock` without proof of work. The Merkle root is
   compared before the mutation test (`bad-txnmrklroot`, then
   `bad-txns-duplicate`); `BlockRef::check_tx_merkle_root` uses the same order.
+  The base size excludes witness encoding in both the block transactions and
+  the AuxPoW parent transaction.
 - `check_block_witness`: the `unexpected-witness` rule of `ContextualCheckBlock`
   where segwit is not active, as on mainnet and testnet.
 

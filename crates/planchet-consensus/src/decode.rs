@@ -13,10 +13,10 @@ pub const MAX_SIZE: usize = 0x0200_0000;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DecodePolicy {
-    /// Accept exactly the bytes that Dogecoin Core 1.14.9 reads from the
-    /// network, and return what Core decodes. A successful decode is a read,
-    /// not a validity check: see [`crate::check`] for Core's checks after the
-    /// read. A failure is a read error and says nothing about block validity.
+    /// Follow Dogecoin Core 1.14.9's network reader for transactions and
+    /// block transaction lists. Both policies use [`crate::WireHeader`] for
+    /// AuxPoW, including its stricter [`crate::ParentCoinbaseRef`] contract.
+    /// See [`crate::check`] for validity checks after the read.
     CoreExact,
     /// Accept a documented subset of [`DecodePolicy::CoreExact`]: every input
     /// accepted here is accepted by `CoreExact` with the same fields and the
@@ -195,8 +195,9 @@ impl DecodeLimits {
     /// input; Core's `CheckBlock` applies the block size limit after the read
     /// ([`crate::check::check_block`]).
     ///
-    /// The AuxPoW header fields keep their [`DecodeLimits::default`] budgets:
-    /// AuxPoW headers are decoded by the same strict reader in every policy.
+    /// Header bytes, parent coinbase bytes and Merkle branch lengths keep
+    /// their [`DecodeLimits::default`] budgets. The parent uses the same
+    /// output, script and witness limits as the block transactions.
     pub const fn core() -> Self {
         Self {
             max_tx_bytes: usize::MAX,
@@ -258,14 +259,16 @@ pub enum DecodeError {
 impl DecodeError {
     /// True when the error comes from a strict rule or a budget, so Core's
     /// reader may still accept the bytes: [`Self::WitnessNotAllowed`],
-    /// [`Self::MissingInputs`], [`Self::EmptyBlock`] and
-    /// [`Self::LimitExceeded`]. Every other error is a read error of Core.
+    /// [`Self::MissingInputs`], [`Self::EmptyBlock`], [`Self::NotCoinbase`]
+    /// and [`Self::LimitExceeded`]. The AuxPoW parent shape check applies
+    /// even under [`DecodePolicy::CoreExact`].
     pub fn is_stricter_than_core(&self) -> bool {
         matches!(
             self,
             Self::WitnessNotAllowed
                 | Self::MissingInputs
                 | Self::EmptyBlock
+                | Self::NotCoinbase
                 | Self::LimitExceeded { .. }
         )
     }
@@ -325,6 +328,7 @@ pub(crate) struct Cursor<'a> {
     pub pos: usize,
     limit: usize,
     resource: &'static str,
+    core_sizes: bool,
 }
 
 impl<'a> Cursor<'a> {
@@ -334,7 +338,12 @@ impl<'a> Cursor<'a> {
             pos: 0,
             limit,
             resource,
+            core_sizes: false,
         }
+    }
+    pub fn with_policy(mut self, policy: DecodePolicy) -> Self {
+        self.core_sizes = matches!(policy, DecodePolicy::CoreExact);
+        self
     }
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], DecodeError> {
         let end = self
@@ -372,6 +381,11 @@ impl<'a> Cursor<'a> {
             other => other,
         })?;
         self.take(size)?;
+        if self.core_sizes && value > MAX_SIZE as u64 {
+            return Err(DecodeError::SizeTooLarge {
+                offset: self.pos - size,
+            });
+        }
         let value = usize::try_from(value).map_err(|_| DecodeError::LengthOverflow {
             offset: self.pos - size,
         })?;

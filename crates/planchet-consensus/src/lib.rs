@@ -15,8 +15,9 @@
 //! Each decoder of block transactions and blocks has a `_with` sibling that
 //! takes [`DecodeOptions`]. The default [`DecodePolicy::Strict`] is what the
 //! decoders without `_with` use. [`DecodePolicy::CoreExact`] with
-//! [`DecodeLimits::core`] accepts what Dogecoin Core 1.14.9's network reader
-//! accepts; a node uses it, followed by the checks of [`check`].
+//! [`DecodeLimits::core`] follows Dogecoin Core 1.14.9's network reader for
+//! transactions and block transaction lists. Both policies keep the AuxPoW
+//! parent requirements of [`WireHeader`]. See [`check`] for checks after the read.
 //!
 //! ```
 //! use planchet_consensus::{BlockRef, DecodeLimits};

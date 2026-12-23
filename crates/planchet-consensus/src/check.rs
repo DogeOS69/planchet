@@ -243,7 +243,7 @@ pub fn transaction_legacy_sigop_count(tx: &TxRef<'_>) -> u32 {
 /// The Merkle root is compared before the mutation test: `bad-txnmrklroot`
 /// comes before `bad-txns-duplicate`, and both have
 /// [`RejectReason::corruption_possible`]. The block size is that of the
-/// serialization without witness data.
+/// serialization without witness data, including in the AuxPoW parent.
 ///
 /// # Errors
 ///
@@ -286,7 +286,16 @@ pub fn check_block(block: &BlockRef<'_>) -> Result<(), BlockCheckError> {
 
 fn stripped_size_exceeds(block: &BlockRef<'_>) -> bool {
     let count_len = crate::compact_size::compact_size_len(block.tx_count() as u64);
-    let mut size = block.header().bytes().len().saturating_add(count_len);
+    let header = block.header();
+    let mut size = header.bytes().len().saturating_add(count_len);
+    if let Some(auxpow) = header.auxpow() {
+        let parent = auxpow.coinbase();
+        if parent.has_witness_encoding() {
+            // The header retains the marker, flags and serialized stack,
+            // even when the stack contains zero items.
+            size -= 2 + parent.witness_bytes().len();
+        }
+    }
     for tx in block.transactions() {
         size = size.saturating_add(tx.stripped_len());
         if size > MAX_BLOCK_BASE_SIZE {
